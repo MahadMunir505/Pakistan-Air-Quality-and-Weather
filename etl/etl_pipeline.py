@@ -1,14 +1,17 @@
 """
 ETL pipeline — Pakistan Air Quality and Weather (Phase 01)
 
-Extract   : read the raw CSV (kept unchanged; a copy is stored in data/raw/)
-Transform : Pydantic row validation, type conversion, duplicate / missing handling,
-            date-time features, derived AQI, outlier analysis
-Load      : cleaned CSV + SQLite database + JSON ETL report
+EXTRACT   live API calls (etl/extract.py): OpenWeather air pollution (free key from .env) + Open-Meteo weather;
+          an untouched raw copy is saved to data/raw/
+TRANSFORM remove duplicates -> fix types -> handle missing values -> validate with Pydantic (etl/schema.py)
+          -> add calendar features + AQI -> outlier analysis
+LOAD      cleaned CSV (index=False, overwritten every run, so a rerun never adds duplicates) + SQLite table
 
-Usage:
-    python etl/etl_pipeline.py --input path/to/pakistan_air_quality.csv      # static CSV (default)
-    python etl/etl_pipeline.py --source open-meteo --past-days 60            # live Open-Meteo APIs
+Usage
+    python etl/etl_pipeline.py                        # live API call (default)
+    python etl/etl_pipeline.py --past-days 30
+    python etl/etl_pipeline.py --source saved         # reuse data/raw/api_raw.csv (no internet)
+    python etl/etl_pipeline.py --source csv --input path/to/dataset.csv
 """
 import argparse
 import json
@@ -20,65 +23,34 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 import config  # noqa: E402
+from etl.extract import (CORE_AIR_COLS, NUMERIC_BASE, OPTIONAL_AIR_COLS, WEATHER_COLS,  # noqa: E402
+                         fetch_dataset, read_csv_source)
+from etl.http_client import ApiError, AuthError  # noqa: E402
+from etl.schema import validate_records  # noqa: E402
 
-NUMERIC_COLS = [
-    "latitude", "longitude", "pm10", "pm2_5", "carbon_monoxide", "nitrogen_dioxide",
-    "sulphur_dioxide", "ozone", "dust", "temperature", "humidity", "precipitation",
-    "wind_speed", "wind_direction", "pressure",
-]
-CATEGORICAL_COLS = ["city", "day_of_week", "month_name", "season", "aqi_category"]
-
-# US EPA PM2.5 breakpoints (conc_low, conc_high, aqi_low, aqi_high). These match the
-# category boundaries found in the dataset's own `aqi_category` column.
-PM25_BREAKPOINTS = [
-    (0.0, 12.0, 0, 50),
-    (12.1, 35.4, 51, 100),
-    (35.5, 55.4, 101, 150),
-    (55.5, 150.4, 151, 200),
-    (150.5, 250.4, 201, 300),
-    (250.5, 500.4, 301, 500),
-]
-CATEGORY_BY_BAND = config.AQI_CATEGORIES
 SEASON_BY_MONTH = {12: "Winter", 1: "Winter", 2: "Winter", 3: "Spring", 4: "Spring", 5: "Spring",
                    6: "Summer", 7: "Summer", 8: "Summer", 9: "Autumn", 10: "Autumn", 11: "Autumn"}
 
-
-# --------------------------------------------------------------------------- schema
-class AirQualityRecord(BaseModel):
-    """Pydantic schema with physical / domain limits for one hourly record."""
-    model_config = ConfigDict(extra="ignore")
-
-    timestamp: datetime
-    city: str = Field(min_length=1)
-    latitude: float = Field(ge=23.0, le=37.5)      # Pakistan bounding box
-    longitude: float = Field(ge=60.0, le=78.0)
-    pm10: float = Field(ge=0, le=2000)
-    pm2_5: float = Field(ge=0, le=2000)
-    carbon_monoxide: float = Field(ge=0, le=50000)
-    nitrogen_dioxide: float = Field(ge=0, le=1000)
-    sulphur_dioxide: float = Field(ge=0, le=1000)
-    ozone: float = Field(ge=0, le=1000)
-    dust: float = Field(ge=0, le=5000)
-    temperature: float = Field(ge=-60, le=60)
-    humidity: float = Field(ge=0, le=100)
-    precipitation: float = Field(ge=0, le=500)
-    wind_speed: float = Field(ge=0, le=300)
-    wind_direction: float = Field(ge=0, le=360)
-    pressure: float = Field(ge=800, le=1100)
-    hour: int = Field(ge=0, le=23)
-    month: int = Field(ge=1, le=12)
-    year: int = Field(ge=2000, le=2100)
+# US EPA PM2.5 AQI breakpoints (2024 revision): (conc_low, conc_high, aqi_low, aqi_high), µg/m³.
+# Check against the EPA "Technical Assistance Document for the Reporting of Daily Air Quality" if needed.
+PM25_BREAKPOINTS = [
+    (0.0, 9.0, 0, 50),
+    (9.1, 35.4, 51, 100),
+    (35.5, 55.4, 101, 150),
+    (55.5, 125.4, 151, 200),
+    (125.5, 225.4, 201, 300),
+    (225.5, 325.4, 301, 500),
+]
 
 
-# --------------------------------------------------------------------------- helpers
+# =========================================================================== helpers
 def pm25_to_aqi(pm25: pd.Series) -> pd.Series:
-    """Convert PM2.5 concentration to the US EPA AQI sub-index (piece-wise linear)."""
-    conc = pm25.clip(lower=0).round(1)
-    aqi = pd.Series(np.nan, index=conc.index)
+    """Piece-wise linear conversion of PM2.5 (µg/m³) to the US EPA AQI."""
+    conc = pm25.astype(float).clip(lower=0).round(1)
+    aqi = pd.Series(np.nan, index=conc.index, dtype="float64")
     for c_lo, c_hi, i_lo, i_hi in PM25_BREAKPOINTS:
         mask = (conc >= c_lo) & (conc <= c_hi)
         aqi[mask] = (i_hi - i_lo) / (c_hi - c_lo) * (conc[mask] - c_lo) + i_lo
@@ -86,213 +58,180 @@ def pm25_to_aqi(pm25: pd.Series) -> pd.Series:
     return aqi.round().astype("Int64")
 
 
-def category_from_pm25(pm25: pd.Series) -> pd.Series:
-    """EPA category derived from PM2.5 — used only to cross-check `aqi_category`."""
-    conc = pm25.round(1)
-    bounds = [b[1] for b in PM25_BREAKPOINTS[:-1]]
-    idx = np.searchsorted(bounds, conc.to_numpy(), side="left")
-    cats = pd.Series([CATEGORY_BY_BAND[i] for i in idx], index=pm25.index, dtype="object")
-    cats[pm25.isna()] = None  # searchsorted would otherwise label NaN as "Hazardous"
-    return cats
+def aqi_to_category(aqi: pd.Series) -> pd.Series:
+    cats = pd.cut(aqi.astype(float), bins=[-1, 50, 100, 150, 200, 300, 500], labels=config.AQI_CATEGORIES)
+    return cats.astype("object")
 
 
-# --------------------------------------------------------------------------- EXTRACT
-def extract(input_path: Path) -> tuple[pd.DataFrame, dict]:
-    """Read the dataset safely and keep an untouched copy in data/raw/."""
-    if not input_path.exists():
-        raise FileNotFoundError(f"Dataset not found: {input_path}")
+# =========================================================================== EXTRACT
+def extract(source: str = "api", past_days: int = config.settings.past_days,
+            input_path: Path | None = None, provider: str | None = None) -> tuple[pd.DataFrame, dict]:
+    """Get the raw data.
 
-    df, used_encoding = None, None
-    for encoding in ("utf-8", "utf-8-sig", "latin-1"):
+    source='api'   live API calls (default). Needs OPENWEATHER_API_KEY when the provider is OpenWeather.
+    source='saved' reuse data/raw/api_raw.csv (no internet).
+    source='csv'   read a supplied CSV file (--input).
+    """
+    fallback_reason = None
+    air_provider = "n/a"
+    if source == "api":
+        air_provider = config.resolve_air_provider(provider)
+        if air_provider == "openweather" and not config.openweather_key():
+            raise AuthError("OPENWEATHER_API_KEY is empty. Copy .env.example to .env and paste your free key "
+                            "(https://home.openweathermap.org/api_keys), or set AIR_PROVIDER=open-meteo.")
         try:
-            df = pd.read_csv(input_path, encoding=encoding)
-            used_encoding = encoding
-            break
-        except UnicodeDecodeError:
-            continue
-    if df is None:
-        raise ValueError("Could not decode the dataset with utf-8 / utf-8-sig / latin-1.")
+            df = fetch_dataset(past_days, air_provider)
+            config.RAW_PATH.parent.mkdir(parents=True, exist_ok=True)
+            df.to_csv(config.RAW_PATH, index=False)            # untouched copy of what the API returned
+            origin = "Live API call"
+        except AuthError:
+            raise                                              # a wrong key must be fixed, not hidden by a fallback
+        except ApiError as exc:
+            if not config.RAW_PATH.exists():
+                raise
+            fallback_reason = str(exc)
+            print(f"[EXTRACT] API unavailable ({exc}); falling back to the saved raw copy.", file=sys.stderr)
+            df = pd.read_csv(config.RAW_PATH, parse_dates=["timestamp"])
+            origin = "Saved raw copy (API unavailable)"
+    elif source == "saved":
+        if not config.RAW_PATH.exists():
+            raise FileNotFoundError(f"{config.RAW_PATH} not found. Run once with --source api first.")
+        df = pd.read_csv(config.RAW_PATH, parse_dates=["timestamp"])
+        origin = "Saved raw copy (requested)"
+    elif source == "csv":
+        if input_path is None or not Path(input_path).exists():
+            raise FileNotFoundError("--source csv needs --input path/to/file.csv")
+        df = read_csv_source(Path(input_path))
+        config.CSV_COPY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        if Path(input_path).resolve() != config.CSV_COPY_PATH.resolve():
+            shutil.copy2(input_path, config.CSV_COPY_PATH)      # keep the original untouched in data/raw/
+        origin = f"CSV file: {Path(input_path).name}"
+    else:
+        raise ValueError(f"Unknown source '{source}'")
 
-    config.RAW_PATH.parent.mkdir(parents=True, exist_ok=True)
-    if input_path.resolve() != config.RAW_PATH.resolve():
-        shutil.copyfile(input_path, config.RAW_PATH)  # preserve the original file
-
+    uses_ow = air_provider == "openweather"
     info = {
-        "dataset_name": input_path.name,
-        "file_type": input_path.suffix.lstrip(".").upper() or "UNKNOWN",
-        "file_size_kb": round(input_path.stat().st_size / 1024, 1),
-        "encoding": used_encoding,
+        "origin": origin,
+        "fallback_reason": fallback_reason,
+        "air_provider": {"openweather": "OpenWeather Air Pollution API (free key)",
+                         "open-meteo": "Open-Meteo Air Quality API (keyless)",
+                         "n/a": "as in the saved/supplied file"}[air_provider],
+        "weather_provider": "Open-Meteo Weather API (keyless)" if source == "api" else "as in the saved/supplied file",
+        "endpoints": {"Air quality": config.OPENWEATHER_AIR_HISTORY_URL if uses_ow else config.OPEN_METEO_AIR_URL,
+                      "Weather": config.OPEN_METEO_WEATHER_URL} if source == "api" else {},
+        "query_parameters": {
+            "lat / lon (latitude / longitude)": "coordinates of each city",
+            "start / end" if uses_ow else "past_days": ("UNIX time window, requested in 30-day chunks" if uses_ow
+                                                       else f"{past_days} days of history"),
+            "hourly": "variables requested (pollutants / weather)",
+            "timezone": config.TIMEZONE,
+            "appid": "API key from .env via pydantic-settings" if uses_ow else "not used (keyless provider)",
+        } if source == "api" else {},
+        "api_key_configured": bool(config.openweather_key()),
+        "past_days": past_days,
+        "cities": sorted(df["city"].unique().tolist()),
         "original_rows": int(len(df)),
         "original_columns": int(df.shape[1]),
         "column_names": list(df.columns),
-        "original_dtypes": {c: str(t) for c, t in df.dtypes.items()},
-        "source": "Static CSV file (hourly air-quality + weather observations)",
+        "attribution": "Air quality: OpenWeather (ODbL) or Open-Meteo/CAMS (CC BY 4.0); weather: Open-Meteo.com (CC BY 4.0)",
+        "fetched_at": datetime.now().isoformat(timespec="seconds"),
     }
-    print(f"[EXTRACT] {info['original_rows']:,} rows x {info['original_columns']} columns ({used_encoding})")
+    print(f"[EXTRACT] {origin}: {info['original_rows']:,} rows x {info['original_columns']} columns")
     return df, info
 
 
-def extract_open_meteo(past_days: int) -> tuple[pd.DataFrame, dict]:
-    """Download weather + air quality from the Open-Meteo APIs and keep a copy in data/raw/."""
-    from etl.open_meteo_client import fetch_dataset  # imported here so CSV-only runs need no network libs
-
-    df = fetch_dataset(past_days)
-    config.OPEN_METEO_RAW_PATH.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(config.OPEN_METEO_RAW_PATH, index=False)
-    info = {
-        "dataset_name": "Open-Meteo Weather + Air Quality APIs",
-        "file_type": "API (saved as CSV)",
-        "file_size_kb": round(config.OPEN_METEO_RAW_PATH.stat().st_size / 1024, 1),
-        "encoding": "utf-8",
-        "original_rows": int(len(df)),
-        "original_columns": int(df.shape[1]),
-        "column_names": list(df.columns),
-        "original_dtypes": {c: str(t) for c, t in df.dtypes.items()},
-        "source": "Open-Meteo.com (CC BY 4.0); air quality from CAMS (Copernicus) model data",
-    }
-    print(f"[EXTRACT] Open-Meteo API: {info['original_rows']:,} rows x {info['original_columns']} columns")
-    return df, info
+# =========================================================================== TRANSFORM
+def remove_duplicates(df: pd.DataFrame, log: list) -> tuple[pd.DataFrame, dict]:
+    full = int(df.duplicated().sum())
+    key = int(df.duplicated(subset=["city", "timestamp"]).sum())
+    out = df.drop_duplicates().drop_duplicates(subset=["city", "timestamp"], keep="first")
+    info = {"full_row_duplicates": full, "city_timestamp_duplicates": key,
+            "removed": int(len(df) - len(out)), "remaining": int(len(out))}
+    log.append(f"Duplicates: {info['removed']} removed (a city can have only one reading per hour); {info['remaining']:,} rows remain")
+    print(f"[TRANSFORM] duplicates removed: {info['removed']}")
+    return out, info
 
 
-# --------------------------------------------------------------------------- TRANSFORM
-def ensure_derived_columns(df: pd.DataFrame, log: list) -> pd.DataFrame:
-    """Create calendar / season / category columns when the source (e.g. the API) does not supply them."""
+def numeric_columns(df: pd.DataFrame) -> list[str]:
+    """Measurement columns present in this dataset (the optional pollutants depend on the provider)."""
+    return [c for c in [*NUMERIC_BASE, *OPTIONAL_AIR_COLS] if c in df.columns]
+
+
+def drop_empty_optional_columns(df: pd.DataFrame, log: list) -> pd.DataFrame:
+    empty = [c for c in OPTIONAL_AIR_COLS if c in df.columns and df[c].isna().all()]
+    if empty:
+        log.append(f"Columns dropped because the source had no values: {', '.join(empty)}")
+    return df.drop(columns=empty)
+
+
+def convert_types(df: pd.DataFrame, log: list) -> tuple[pd.DataFrame, dict]:
+    """timestamp -> datetime, measurements -> numbers. Unparseable values become NaN and are counted."""
     df = df.copy()
-    ts = pd.to_datetime(df["timestamp"], errors="coerce")
-    derived = {
-        "hour": ts.dt.hour, "month": ts.dt.month, "year": ts.dt.year,
-        "day_of_week": ts.dt.day_name(), "month_name": ts.dt.month_name(),
-        "is_weekend": (ts.dt.dayofweek >= 5).astype(int),
-        "season": ts.dt.month.map(SEASON_BY_MONTH),
-    }
-    added = [c for c in derived if c not in df.columns]
-    for col in added:
-        df[col] = derived[col]
-    if "aqi_category" not in df.columns:
-        df["aqi_category"] = category_from_pm25(pd.to_numeric(df["pm2_5"], errors="coerce"))
-        added.append("aqi_category")
-    if added:
-        log.append("Columns not supplied by the source were derived: " + ", ".join(added))
-    return df
-
-
-def validate_with_pydantic(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    """Validate every row with the Pydantic schema; split into valid / rejected."""
-    bad_idx, field_errors = [], {}
-    for idx, record in zip(df.index, df.to_dict("records")):
-        try:
-            AirQualityRecord.model_validate(record)
-        except ValidationError as exc:
-            bad_idx.append(idx)
-            for err in exc.errors():
-                field = str(err["loc"][0]) if err["loc"] else "unknown"
-                field_errors[field] = field_errors.get(field, 0) + 1
-    rejected = df.loc[bad_idx]
-    valid = df.drop(index=bad_idx)
-    summary = {
-        "rows_checked": int(len(df)),
-        "rows_valid": int(len(valid)),
-        "rows_rejected": int(len(rejected)),
-        "errors_by_field": field_errors,
-        "rules": {name: f"{f.metadata}" for name, f in AirQualityRecord.model_fields.items() if f.metadata},
-    }
-    print(f"[TRANSFORM] Pydantic validation: {summary['rows_valid']:,} valid, {summary['rows_rejected']:,} rejected")
-    return valid, rejected, summary
-
-
-def convert_types(df: pd.DataFrame, log: list) -> pd.DataFrame:
-    df = df.copy()
+    cols = numeric_columns(df)
+    before_na = df[cols].isna().sum().sum()
     df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
-    for col in NUMERIC_COLS + ["hour", "month", "year", "is_weekend"]:
+    for col in cols:
         df[col] = pd.to_numeric(df[col], errors="coerce")
-    for col in CATEGORICAL_COLS:
-        df[col] = df[col].astype("string").str.strip()
-    df["city"] = df["city"].str.title()
-    log.append("timestamp -> datetime; measurement columns -> numeric; text columns trimmed and cast to string")
-    return df
+    df["city"] = df["city"].astype("string").str.strip().str.title()
+    coerced = int(df[cols].isna().sum().sum() - before_na)
+    log.append(f"Types: timestamp -> datetime, {len(cols)} measurement columns -> float, city text trimmed. "
+               f"{coerced} unparseable values became missing")
+    return df, {"unparseable_values_set_to_missing": coerced,
+                "dtypes_after": {c: str(t) for c, t in df.dtypes.items()}}
 
 
 def handle_missing(df: pd.DataFrame, log: list) -> tuple[pd.DataFrame, dict]:
-    """Column-aware missing-value strategy (never blind zero-filling)."""
+    """Per-city time interpolation (max 6 h), then city median. Never a blind zero-fill."""
     df = df.sort_values(["city", "timestamp"]).reset_index(drop=True)
     decisions = {}
-    for col in NUMERIC_COLS:
+    for col in numeric_columns(df):
         n_missing = int(df[col].isna().sum())
         if n_missing == 0:
             continue
-        share = n_missing / len(df)
-        if share > 0.4:
-            decisions[col] = f"{n_missing} missing ({share:.0%}) — excessive; column kept but flagged"
-            continue
-        if col in ("latitude", "longitude"):
-            df[col] = df.groupby("city")[col].transform(lambda s: s.fillna(s.mode().iloc[0] if not s.mode().empty else s))
-            decisions[col] = f"{n_missing} filled with the city's coordinate"
-        else:
-            df[col] = df.groupby("city")[col].transform(lambda s: s.interpolate(limit=6, limit_direction="both"))
-            df[col] = df[col].fillna(df.groupby("city")[col].transform("median"))
-            decisions[col] = f"{n_missing} filled by per-city time interpolation (max 6 h), then city median"
-    for col in CATEGORICAL_COLS:
-        n_missing = int(df[col].isna().sum())
-        if n_missing:
-            df[col] = df[col].fillna(df[col].mode().iloc[0])
-            decisions[col] = f"{n_missing} filled with mode"
-    log.append("Missing values: " + ("; ".join(f"{k}: {v}" for k, v in decisions.items()) if decisions else "none found — no imputation required"))
+        df[col] = df.groupby("city")[col].transform(lambda s: s.interpolate(limit=6, limit_direction="both"))
+        df[col] = df[col].fillna(df.groupby("city")[col].transform("median"))
+        df[col] = df[col].fillna(df[col].median())
+        decisions[col] = f"{n_missing} filled (city interpolation up to 6 h, then city median)"
+    log.append("Missing values: " + ("; ".join(f"{k}: {v}" for k, v in decisions.items()) if decisions
+                                      else "none found - no imputation needed"))
     return df, decisions
 
 
-def add_datetime_features(df: pd.DataFrame, log: list) -> tuple[pd.DataFrame, dict]:
-    """Rebuild calendar features from `timestamp` and cross-check the supplied ones."""
+def add_features(df: pd.DataFrame, log: list) -> pd.DataFrame:
     df = df.copy()
     ts = df["timestamp"]
-    rebuilt = {
-        "hour": ts.dt.hour, "month": ts.dt.month, "year": ts.dt.year,
-        "day_of_week": ts.dt.day_name(), "month_name": ts.dt.month_name(),
-    }
-    mismatches = {}
-    for col, series in rebuilt.items():
-        mismatches[col] = int((df[col].astype(str) != series.astype(str)).sum())
-        df[col] = series if col in ("hour", "month", "year") else series.astype("string")
     df["date"] = ts.dt.normalize()
-    df["day"] = ts.dt.day
+    df["year"], df["month"], df["day"] = ts.dt.year, ts.dt.month, ts.dt.day
     df["week"] = ts.dt.isocalendar().week.astype(int)
+    df["hour"] = ts.dt.hour
+    df["day_of_week"] = ts.dt.day_name()
+    df["month_name"] = ts.dt.month_name()
     df["is_weekend"] = (ts.dt.dayofweek >= 5).astype(int)
-    log.append("Date-time features rebuilt from timestamp (hour, day, week, month, year, day_of_week, is_weekend); added: day, week")
-    return df, mismatches
-
-
-def add_aqi(df: pd.DataFrame, log: list) -> tuple[pd.DataFrame, dict]:
-    """The dataset has no numeric AQI, so derive it from PM2.5 (US EPA method)."""
-    df = df.copy()
+    df["season"] = ts.dt.month.map(SEASON_BY_MONTH)
     df["aqi"] = pm25_to_aqi(df["pm2_5"])
-    derived_cat = category_from_pm25(df["pm2_5"])
-    mismatch = int((derived_cat != df["aqi_category"]).sum())
-    log.append("Derived numeric `aqi` from PM2.5 via US EPA breakpoints (dataset only provides aqi_category)")
-    return df, {"aqi_category_mismatches_vs_pm25": mismatch}
+    df["aqi_category"] = aqi_to_category(df["aqi"])
+    log.append("Features: date, year, month, day, week, hour, day_of_week, month_name, is_weekend, season; "
+               "numeric AQI derived from PM2.5 (US EPA breakpoints) plus its category")
+    return df
 
 
 def analyse_outliers(df: pd.DataFrame, log: list) -> list[dict]:
-    """IQR + Z-score screening. Extremes are NOT removed: pollution spikes are real events."""
+    """IQR and Z-score screening. Extremes are kept: they passed the physical limits, so they are real events."""
     rows = []
-    for col in ["pm10", "pm2_5", "carbon_monoxide", "nitrogen_dioxide", "sulphur_dioxide", "ozone", "dust",
-                "temperature", "humidity", "precipitation", "wind_speed", "pressure"]:
+    pollutants = [c for c in [*CORE_AIR_COLS, *OPTIONAL_AIR_COLS] if c in df.columns]
+    for col in [*pollutants, "temperature", "humidity", "precipitation", "wind_speed", "pressure"]:
         s = df[col].astype(float)
         q1, q3 = s.quantile([0.25, 0.75])
         iqr = q3 - q1
         lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
-        z = (s - s.mean()) / s.std(ddof=0)
-        rows.append({
-            "variable": col,
-            "q1": round(q1, 2), "q3": round(q3, 2),
-            "iqr_lower": round(lo, 2), "iqr_upper": round(hi, 2),
-            "iqr_outliers": int(((s < lo) | (s > hi)).sum()),
-            "zscore_outliers": int((z.abs() > 3).sum()),
-            "max": round(s.max(), 2),
-            "decision": "Retained — values lie inside the physical limits, treated as genuine extremes"
-                        if col in ("pm10", "pm2_5", "carbon_monoxide", "nitrogen_dioxide", "sulphur_dioxide", "ozone", "dust", "precipitation", "wind_speed")
-                        else "Retained — within plausible range",
-        })
-    pm_gap = int((df["pm2_5"] > df["pm10"] + 0.5).sum())
-    log.append(f"Outlier analysis (IQR, |z|>3) performed; none deleted. PM2.5 > PM10 inconsistencies found: {pm_gap}")
+        std = s.std(ddof=0)
+        z = (s - s.mean()) / std if std > 0 else s * 0
+        rows.append({"variable": col, "q1": round(q1, 2), "q3": round(q3, 2),
+                     "iqr_lower": round(lo, 2), "iqr_upper": round(hi, 2),
+                     "iqr_outliers": int(((s < lo) | (s > hi)).sum()),
+                     "zscore_outliers": int((z.abs() > 3).sum()), "max": round(s.max(), 2),
+                     "decision": "Kept - inside physical limits, treated as a genuine extreme"})
+    log.append("Outliers: IQR and |z|>3 screening done; none deleted (pollution spikes are real events)")
     return rows
 
 
@@ -300,141 +239,117 @@ def transform(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     log: list[str] = []
     missing_before = df_raw.isna().sum()
 
-    # 1. duplicates
-    dup_full = int(df_raw.duplicated().sum())
-    dup_key = int(df_raw.duplicated(subset=["city", "timestamp"]).sum())
-    df = df_raw.drop_duplicates().drop_duplicates(subset=["city", "timestamp"], keep="first")
-    duplicates = {
-        "full_row_duplicates_before": dup_full,
-        "city_timestamp_duplicates_before": dup_key,
-        "removed": int(len(df_raw) - len(df)),
-        "remaining": int(len(df)),
-    }
-    log.append(f"Duplicates: {duplicates['removed']} removed ({duplicates['remaining']:,} remain)")
-    print(f"[TRANSFORM] duplicates removed: {duplicates['removed']}")
+    df_raw = drop_empty_optional_columns(df_raw, log)
+    df, duplicates = remove_duplicates(df_raw, log)                 # 1
+    df, types = convert_types(df, log)                              # 2
+    df, missing_decisions = handle_missing(df, log)                 # 3 (before validation: gaps are imputed, not rejected)
+    df, rejected, validation = validate_records(df)                 # 4 Pydantic
+    log.append(f"Validation (Pydantic): {validation['rows_rejected']} rows broke a constraint and were quarantined "
+               f"in rejected_records.csv; the pipeline continued")
+    if df.empty:
+        raise ValueError("Every row was rejected by validation - check the data source.")
+    df = add_features(df, log)                                      # 5
+    outliers = analyse_outliers(df, log)                            # 6
 
-    # 2. derive any calendar / season / category columns the source did not supply
-    df = ensure_derived_columns(df, log)
-
-    # 3. types
-    df = convert_types(df, log)
-
-    # 4. missing values — handled BEFORE validation, otherwise NaN rows would fail the
-    #    range checks and be quarantined instead of being imputed.
-    df, missing_decisions = handle_missing(df, log)
-
-    # 4b. Pydantic validation (invalid values)
-    df, rejected, validation = validate_with_pydantic(df)
-    log.append(f"Pydantic validation: {validation['rows_rejected']} invalid rows quarantined to rejected_records.csv")
-
-    # 5. features
-    df, calendar_mismatches = add_datetime_features(df, log)
-    df, aqi_checks = add_aqi(df, log)
-
-    # 6. outliers
-    outliers = analyse_outliers(df, log)
-
-    # 7. time-series completeness per city
     counts = df.groupby("city").size()
     full_range = pd.date_range(df["timestamp"].min(), df["timestamp"].max(), freq="h")
     gaps = {c: int(len(full_range) - n) for c, n in counts.items()}
 
-    ordered = ["timestamp", "date", "city", "latitude", "longitude",
-               "aqi", "aqi_category", "pm2_5", "pm10", "carbon_monoxide", "nitrogen_dioxide",
-               "sulphur_dioxide", "ozone", "dust",
-               "temperature", "humidity", "precipitation", "wind_speed", "wind_direction", "pressure",
+    ordered = ["timestamp", "date", "city", "latitude", "longitude", "aqi", "aqi_category", "pm2_5", "pm10",
+               "carbon_monoxide", "nitrogen_dioxide", "sulphur_dioxide", "ozone",
+               *[c for c in OPTIONAL_AIR_COLS if c in df.columns], *WEATHER_COLS,
                "year", "month", "month_name", "day", "week", "day_of_week", "hour", "is_weekend", "season"]
     df = df[ordered].sort_values(["city", "timestamp"]).reset_index(drop=True)
 
     details = {
+        "rows_in": int(len(df_raw)), "rows_out": int(len(df)),
         "missing_before": {c: int(v) for c, v in missing_before.items()},
         "missing_before_total": int(missing_before.sum()),
         "missing_after": {c: int(v) for c, v in df.isna().sum().items()},
         "missing_after_total": int(df.isna().sum().sum()),
         "missing_decisions": missing_decisions,
-        "duplicates": duplicates,
-        "validation": validation,
-        "calendar_feature_mismatches_fixed": calendar_mismatches,
-        "aqi_checks": aqi_checks,
-        "outliers": outliers,
-        "missing_hours_per_city": gaps,
-        "type_conversions": {c: str(t) for c, t in df.dtypes.items()},
-        "transformations": log,
+        "duplicates": duplicates, "types": types, "validation": validation,
+        "outliers": outliers, "missing_hours_per_city": gaps, "transformations": log,
     }
     return df, rejected, details
 
 
-# --------------------------------------------------------------------------- LOAD
-def load(df: pd.DataFrame, rejected: pd.DataFrame) -> dict:
-    config.PROCESSED_PATH.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(config.PROCESSED_PATH, index=False)
-    if len(rejected):
-        rejected.to_csv(config.REJECTED_PATH, index=False)
-    elif config.REJECTED_PATH.exists():
-        config.REJECTED_PATH.unlink()
+# =========================================================================== LOAD
+def load(df: pd.DataFrame, rejected: pd.DataFrame, path: Path = config.PROCESSED_PATH,
+         rejected_path: Path = config.REJECTED_PATH, db_path: Path | None = config.DB_PATH) -> dict:
+    """Write the cleaned CSV (and a SQLite table).
 
-    db_df = df.copy()
-    db_df["timestamp"] = db_df["timestamp"].dt.strftime("%Y-%m-%d %H:%M:%S")
-    db_df["date"] = db_df["date"].dt.strftime("%Y-%m-%d")
-    with sqlite3.connect(config.DB_PATH) as conn:
-        db_df.to_sql(config.DB_TABLE, conn, if_exists="replace", index=False)
-        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_city_ts ON {config.DB_TABLE}(city, timestamp)")
-        db_rows = conn.execute(f"SELECT COUNT(*) FROM {config.DB_TABLE}").fetchone()[0]
-    print(f"[LOAD] {len(df):,} rows -> {config.PROCESSED_PATH.name} and SQLite table '{config.DB_TABLE}' ({db_rows:,} rows)")
-    return {
-        "final_rows": int(len(df)),
-        "final_columns": int(df.shape[1]),
-        "processed_csv": str(config.PROCESSED_PATH.relative_to(config.BASE_DIR)),
-        "database": str(config.DB_PATH.relative_to(config.BASE_DIR)),
-        "database_table": config.DB_TABLE,
-        "database_rows_verified": int(db_rows),
-        "clean_dataset_status": "Ready" if db_rows == len(df) else "Check required",
-    }
+    * to_csv(..., index=False) -> pandas' row numbers are not written as a useless extra column.
+    * The CSV is OVERWRITTEN (mode 'w'), never appended, and rows are unique per (city, timestamp);
+      the SQLite table is replaced (if_exists='replace'). Running the pipeline twice cannot add duplicates.
+    * The CSV is read back with read_csv to prove it round-trips and holds no duplicate keys.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index=False)
+    if len(rejected):
+        rejected.to_csv(rejected_path, index=False)
+    elif rejected_path.exists():
+        rejected_path.unlink()                                       # stale file from an older run
+
+    check = pd.read_csv(path)
+    dup_keys = int(check.duplicated(subset=["city", "timestamp"]).sum())
+
+    db_rows = None
+    if db_path is not None:
+        with sqlite3.connect(db_path) as con:
+            df.to_sql(config.DB_TABLE, con, if_exists="replace", index=False)
+            db_rows = int(con.execute(f"SELECT COUNT(*) FROM {config.DB_TABLE}").fetchone()[0])
+
+    shown = path.relative_to(config.BASE_DIR) if path.is_relative_to(config.BASE_DIR) else path
+    print(f"[LOAD] {len(df):,} rows -> {shown} (reloaded: {len(check):,} rows, {dup_keys} duplicate keys)"
+          + (f"; SQLite table '{config.DB_TABLE}': {db_rows:,} rows" if db_rows is not None else ""))
+    ok = len(check) == len(df) and dup_keys == 0 and (db_rows is None or db_rows == len(df))
+    return {"csv_path": str(shown), "final_rows": int(len(df)), "final_columns": int(df.shape[1]),
+            "reloaded_rows": int(len(check)), "duplicate_keys_after_reload": dup_keys,
+            "sqlite_table": config.DB_TABLE if db_rows is not None else None, "sqlite_rows": db_rows,
+            "rejected_rows_written": int(len(rejected)), "status": "Ready" if ok else "Check required"}
 
 
 def quality_scores(info: dict, details: dict, loaded: dict) -> dict:
-    cells_before = info["original_rows"] * info["original_columns"]
-    completeness = 100 * (1 - details["missing_before_total"] / cells_before)
-    validity = 100 * details["validation"]["rows_valid"] / max(details["validation"]["rows_checked"], 1)
-    uniqueness = 100 * (1 - details["duplicates"]["removed"] / info["original_rows"])
-    overall = float(np.mean([completeness, validity, uniqueness]))
-    return {
-        "completeness_pct": round(completeness, 2),
-        "validity_pct": round(validity, 2),
-        "uniqueness_pct": round(uniqueness, 2),
-        "overall_quality_pct": round(overall, 2),
-        "rows_retained_pct": round(100 * loaded["final_rows"] / info["original_rows"], 2),
-    }
+    cells = info["original_rows"] * info["original_columns"]
+    completeness = 100 * (1 - details["missing_before_total"] / cells) if cells else 0
+    v = details["validation"]
+    validity = 100 * v["rows_valid"] / max(v["rows_checked"], 1)
+    uniqueness = 100 * (1 - details["duplicates"]["removed"] / max(info["original_rows"], 1))
+    return {"completeness_pct": round(completeness, 2), "validity_pct": round(validity, 2),
+            "uniqueness_pct": round(uniqueness, 2),
+            "overall_quality_pct": round(float(np.mean([completeness, validity, uniqueness])), 2),
+            "rows_retained_pct": round(100 * loaded["final_rows"] / max(info["original_rows"], 1), 2)}
 
 
-def run(source: str = "csv", input_path: Path = config.RAW_PATH, past_days: int = config.OPEN_METEO_PAST_DAYS) -> dict:
-    if source == "open-meteo":
-        raw_df, extract_info = extract_open_meteo(past_days)
-    else:
-        raw_df, extract_info = extract(input_path)
+def run(source: str = "api", past_days: int = config.settings.past_days,
+        input_path: Path | None = None, provider: str | None = None) -> dict:
+    raw_df, extract_info = extract(source, past_days, input_path, provider)
     clean_df, rejected, details = transform(raw_df)
     loaded = load(clean_df, rejected)
     report = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "extract": extract_info,
-        "transform": details,
-        "load": loaded,
+        "extract": extract_info, "transform": details, "load": loaded,
         "quality": quality_scores(extract_info, details, loaded),
         "date_range": {"start": str(clean_df["timestamp"].min()), "end": str(clean_df["timestamp"].max())},
         "cities": sorted(clean_df["city"].unique().tolist()),
     }
     config.ETL_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    config.ETL_REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(f"[REPORT] {config.ETL_REPORT_PATH}")
+    config.ETL_REPORT_PATH.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    print(f"[REPORT] {config.ETL_REPORT_PATH.relative_to(config.BASE_DIR)}")
     return report
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run the Phase-01 ETL pipeline")
-    parser.add_argument("--source", choices=["csv", "open-meteo"], default="csv",
-                        help="Where to read data from (default: csv)")
-    parser.add_argument("--input", type=Path, default=config.RAW_PATH, help="Path to the raw CSV dataset (csv source)")
-    parser.add_argument("--past-days", type=int, default=config.OPEN_METEO_PAST_DAYS,
-                        help="Days of history to download from Open-Meteo, 1-92 (open-meteo source)")
+    parser.add_argument("--source", choices=["api", "saved", "csv"], default="api",
+                        help="api = live API calls (default); saved = reuse data/raw/api_raw.csv; csv = a supplied file")
+    parser.add_argument("--input", type=Path, help="CSV path (with --source csv)")
+    parser.add_argument("--past-days", type=int, default=config.settings.past_days, help="days of history, 1-92")
+    parser.add_argument("--air-provider", choices=["auto", "openweather", "open-meteo"], default=None,
+                        help="pollutant data source (default: AIR_PROVIDER from .env, i.e. auto)")
     args = parser.parse_args()
-    run(args.source, args.input, args.past_days)
+    try:
+        run(args.source, args.past_days, args.input, args.air_provider)
+    except (AuthError, FileNotFoundError, ValueError) as exc:
+        sys.exit(f"ERROR: {exc}")

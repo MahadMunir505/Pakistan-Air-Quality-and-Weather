@@ -1,37 +1,64 @@
-"""Central configuration: paths, variable metadata and Open-Meteo settings shared by ETL, EDA and the Streamlit app."""
-import os
+"""
+Central configuration: paths, API settings and variable metadata.
+
+Secrets are read with **pydantic-settings** (class `Settings`): it loads OPENWEATHER_API_KEY from a local
+`.env` file or from a real environment variable. The key is never written in the code and never committed
+(`.env` is in `.gitignore`); `SecretStr` also keeps it out of repr() and logs.
+"""
 from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent
 
-# Load secrets from a local .env file if python-dotenv is installed (never commit .env).
-# On Streamlit Community Cloud, put OPEN_METEO_API_KEY in the app's Secrets instead (optional).
-try:
-    from dotenv import load_dotenv
 
-    load_dotenv(BASE_DIR / ".env")
-except ImportError:  # python-dotenv is optional; real environment variables still work
-    pass
+class Settings(BaseSettings):
+    """Typed settings loaded from the environment / .env file."""
 
-RAW_PATH = BASE_DIR / "data" / "raw" / "original_dataset.csv"
-OPEN_METEO_RAW_PATH = BASE_DIR / "data" / "raw" / "open_meteo_dataset.csv"
+    model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    # Free key from https://home.openweathermap.org/api_keys (Air Pollution API). Leave empty to use Open-Meteo.
+    openweather_api_key: SecretStr = SecretStr("")
+    # auto = OpenWeather when a key is set, otherwise keyless Open-Meteo air quality.
+    air_provider: Literal["auto", "openweather", "open-meteo"] = "auto"
+    past_days: int = Field(default=60, ge=1, le=92)   # Open-Meteo weather allows at most 92 past days
+
+
+settings = Settings()
+
+
+def openweather_key() -> str:
+    """The OpenWeather key as a plain string ('' when none is configured)."""
+    return settings.openweather_api_key.get_secret_value().strip()
+
+
+def resolve_air_provider(requested: str | None = None) -> str:
+    """Which service supplies the pollutant data: 'openweather' (needs a key) or 'open-meteo' (keyless)."""
+    choice = requested or settings.air_provider
+    if choice == "auto":
+        return "openweather" if openweather_key() else "open-meteo"
+    return choice
+
+
+# ------------------------------------------------------------------ paths
+RAW_PATH = BASE_DIR / "data" / "raw" / "api_raw.csv"                   # untouched API response (saved copy)
+CSV_COPY_PATH = BASE_DIR / "data" / "raw" / "original_dataset.csv"     # copy of a supplied CSV (--source csv)
 PROCESSED_PATH = BASE_DIR / "data" / "processed" / "cleaned_dataset.csv"
 REJECTED_PATH = BASE_DIR / "data" / "processed" / "rejected_records.csv"
 DB_PATH = BASE_DIR / "data" / "processed" / "air_quality.db"
 DB_TABLE = "air_quality"
 ETL_REPORT_PATH = BASE_DIR / "reports" / "etl_report.json"
 
-# ---------------------------------------------------------------- Open-Meteo
-# The FREE (non-commercial) tier needs NO API key: leave OPEN_METEO_API_KEY empty.
-OPEN_METEO_API_KEY = os.getenv("OPEN_METEO_API_KEY", "").strip()
-_HOST_PREFIX = "customer-" if OPEN_METEO_API_KEY else ""  # paid keys use the customer-* servers
-OPEN_METEO_WEATHER_URL = f"https://{_HOST_PREFIX}api.open-meteo.com/v1/forecast"
-OPEN_METEO_AIR_URL = f"https://{_HOST_PREFIX}air-quality-api.open-meteo.com/v1/air-quality"
-OPEN_METEO_TIMEZONE = "Asia/Karachi"
-OPEN_METEO_PAST_DAYS = 60          # both APIs allow at most 92 past days
-OPEN_METEO_MAX_PAST_DAYS = 92
+# ------------------------------------------------------------------ APIs
+OPENWEATHER_AIR_HISTORY_URL = "https://api.openweathermap.org/data/2.5/air_pollution/history"  # key required
+OPEN_METEO_WEATHER_URL = "https://api.open-meteo.com/v1/forecast"                               # keyless
+OPEN_METEO_AIR_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"                    # keyless
+TIMEZONE = "Asia/Karachi"
+MAX_PAST_DAYS = 92
 
-# Cities to download (name -> latitude, longitude). Edit this list to match your project.
+# City name -> (latitude, longitude)
 CITIES = {
     "Lahore": (31.5204, 74.3587),
     "Karachi": (24.8607, 67.0011),
@@ -41,18 +68,23 @@ CITIES = {
     "Multan": (30.1575, 71.5249),
     "Peshawar": (34.0151, 71.5249),
     "Quetta": (30.1798, 66.9750),
+    "Rahim Yar Khan": (28.4202, 70.2952),
+    "Sialkot": (32.4945, 74.5229),
 }
 
-# Columns that really exist in the dataset (same names whether it comes from the CSV or Open-Meteo).
+# ------------------------------------------------------------------ variable metadata
+# The dashboard shows only the columns that exist in the loaded dataset (the last three depend on the provider).
 POLLUTANTS = {
-    "aqi": "AQI (derived from PM2.5)",
+    "aqi": "AQI (from PM2.5)",
     "pm2_5": "PM2.5 (µg/m³)",
     "pm10": "PM10 (µg/m³)",
     "carbon_monoxide": "CO (µg/m³)",
     "nitrogen_dioxide": "NO₂ (µg/m³)",
     "sulphur_dioxide": "SO₂ (µg/m³)",
     "ozone": "O₃ (µg/m³)",
-    "dust": "Dust (µg/m³)",
+    "nitrogen_monoxide": "NO (µg/m³)",     # OpenWeather only
+    "ammonia": "NH₃ (µg/m³)",              # OpenWeather only
+    "dust": "Dust (µg/m³)",                # Open-Meteo only
 }
 WEATHER = {
     "temperature": "Temperature (°C)",
@@ -62,11 +94,4 @@ WEATHER = {
     "wind_direction": "Wind direction (°)",
     "pressure": "Pressure (hPa)",
 }
-AQI_CATEGORIES = [
-    "Good",
-    "Moderate",
-    "Unhealthy for Sensitive Groups",
-    "Unhealthy",
-    "Very Unhealthy",
-    "Hazardous",
-]
+AQI_CATEGORIES = ["Good", "Moderate", "Unhealthy for Sensitive Groups", "Unhealthy", "Very Unhealthy", "Hazardous"]

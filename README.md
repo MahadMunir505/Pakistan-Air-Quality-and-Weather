@@ -1,75 +1,110 @@
 # Pakistan Air Quality and Weather — Phase 01
 
-**Phase 01 — ETL & Exploratory Data Analysis**
+![tests](https://github.com/MahadMunir505/Pakistan-Air-Quality-and-Weather/actions/workflows/ci.yml/badge.svg)
 
-## 1. Description
-A university project that builds an **ETL pipeline** (extract → transform/validate with pandas and Pydantic → load into a database) and a structured **exploratory data analysis** of hourly air-quality and weather observations for Pakistani cities, presented through an interactive dashboard (HTML/CSS/JavaScript + Flask API).
+**Phase 01: ETL pipeline and structured exploratory data analysis (EDA)** for hourly air-quality and weather data of
+10 Pakistani cities, presented in an interactive Streamlit dashboard with light and dark mode.
 
-## 2. Phase-01 scope
-Included: ETL, EDA, interactive frontend.
-**Not included (future phases):** machine learning, prediction, forecasting, model training/evaluation, MLflow/PyTorch.
-The proposal table lists "Extract data from an API". The supplied dataset is a CSV file, so extraction reads that file; the `extract()` function in `etl/etl_pipeline.py` is the single place to swap in an API call.
+Scope: Phase 01 only. Machine learning, PyTorch and MLflow belong to later phases.
 
-## 3. Dataset (verified programmatically)
-| Item | Value |
+## Phase-01 requirements and where they are met
+| Requirement | Implementation |
 |---|---|
-| Rows × columns | 21,840 × 26 |
-| Cities (10) | Faisalabad, Islamabad, Karachi, Lahore, Multan, Peshawar, Quetta, Rahim Yar Khan, Rawalpindi, Sialkot |
-| Period | 2025-11-06 00:00 → 2026-02-04 23:00 (hourly, 2,184 hours per city) |
-| Pollutants | pm2_5, pm10, carbon_monoxide, nitrogen_dioxide, sulphur_dioxide, ozone, dust |
-| Weather | temperature, humidity, precipitation, wind_speed, wind_direction, pressure |
-| Existing calendar fields | date, hour, day_of_week, month, month_name, year, is_weekend, season |
-| AQI | only `aqi_category` is provided (no numeric AQI) |
-| Missing / duplicates | 0 / 0 |
+| Extract from an API | `etl/openweather_client.py` (air pollution, **free API key**), `etl/open_meteo_client.py` (weather, keyless), shared `etl/http_client.py` with timeouts, retries and status-code handling (200, 401/403, 429, 5xx, other 4xx) |
+| API key kept out of the code | `config.py` `Settings` (**pydantic-settings**) reads `OPENWEATHER_API_KEY` from `.env`; `SecretStr`; `.env` is git-ignored; key is redacted from every error message |
+| Transform with pandas | `etl/etl_pipeline.py`: duplicates, types, missing values (per-city interpolation then median), calendar features, AQI, outlier analysis; row counts before and after |
+| Validate with Pydantic | `etl/schema.py` `AirQualityRecord` with `Field` constraints; bad rows are quarantined with the reason in `rejected_records.csv`, the pipeline never crashes on them |
+| Load | cleaned CSV (`to_csv(index=False)`, overwritten each run) and a SQLite table; reloaded with `read_csv` to prove 0 duplicate keys |
+| Structured EDA | `eda/analysis.py`: five questions, each with a plot and a finding computed from the data; correlation, distributions, an "ask your own question" tool |
+| Reproducible and tested | `pytest` suite (no internet or key needed), GitHub Actions CI, `viva_demo.py` |
 
-**Derived AQI:** a numeric `aqi` is computed from PM2.5 with US EPA breakpoints and cross-checked against `aqi_category` (0 mismatches). It reflects PM2.5 only.
-**Limitation:** the data covers ~3 months (Autumn and Winter), so yearly/seasonal comparisons are limited. Visibility and cloud cover do not exist in the dataset and are not shown.
-
-## 4. Technologies
-Python, pandas, NumPy, Pydantic v2, SQLite, Flask, matplotlib (static EDA report), HTML, CSS, JavaScript, Chart.js (CDN – internet needed in the browser).
-
-## 5. Structure
-```
-Pakistan-Air-Quality-and-Weather/
-├── config.py                  paths + variable metadata
-├── data/raw/original_dataset.csv        (copy of the untouched source)
-├── data/processed/cleaned_dataset.csv, air_quality.db
-├── etl/etl_pipeline.py        Extract / Transform / Load
-├── eda/analysis.py            reusable EDA functions
-├── eda/exploratory_analysis.py   -> reports/eda_report.html
-├── reports/etl_report.json, eda_report.html
-├── backend/app.py, backend/api/routes.py   Flask + REST API
-├── frontend/index.html, css/style.css, js/script.js
-└── requirements.txt
+## Architecture
+```mermaid
+flowchart LR
+    A[OpenWeather Air Pollution API<br/>free key from .env] --> E[Extract<br/>etl/extract.py]
+    B[Open-Meteo Weather API<br/>keyless] --> E
+    E -->|raw copy| R[(data/raw/api_raw.csv)]
+    E --> T[Transform<br/>pandas]
+    T --> V[Validate<br/>Pydantic]
+    V -->|valid rows| L[Load]
+    V -->|rejected + reason| Q[(rejected_records.csv)]
+    L --> C[(cleaned_dataset.csv)]
+    L --> D[(SQLite air_quality.db)]
+    C --> S[Streamlit dashboard + EDA]
 ```
 
-## 6. Installation
+## Get your free API key (OpenWeather)
+1. Create a free account at <https://home.openweathermap.org/users/sign_up> and confirm your e-mail.
+2. Open **My API keys** (<https://home.openweathermap.org/api_keys>) and copy the key.
+3. `copy .env.example .env` and paste it: `OPENWEATHER_API_KEY=your_key_here`
+4. A new key can take up to about 2 hours to activate (HTTP 401 until then).
+5. Test it: `python etl/openweather_client.py`
+
+The free plan includes the Air Pollution API (current, forecast and history from 27 Nov 2020) with 60 calls/minute
+and 1,000,000 calls/month. Weather history is not free there, so weather comes from Open-Meteo (no key).
+Without a key the pipeline automatically uses Open-Meteo's keyless air-quality API (`AIR_PROVIDER=auto`).
+Never commit `.env` or share the key.
+
+## Setup and run
+Python 3.10 or newer.
 ```bash
 python -m venv venv
-venv\Scripts\activate          # Windows   (Linux/macOS: source venv/bin/activate)
+venv\Scripts\activate                # Windows  (Linux/macOS: source venv/bin/activate)
 pip install -r requirements.txt
+copy .env.example .env               # then paste your key
+python etl/etl_pipeline.py           # live API calls -> data/processed/cleaned_dataset.csv, SQLite, reports/etl_report.json
+streamlit run streamlit_app.py       # dashboard; use the "Dark mode" toggle in the sidebar
 ```
-
-## 7. Run
+Other pipeline options
 ```bash
-# 1. ETL (pass the path to your CSV; later runs can omit --input)
-python etl/etl_pipeline.py --input path/to/pakistan_air_quality_final_clean_v2.csv
-
-# 2. EDA report (static HTML)
-python eda/exploratory_analysis.py
-
-# 3. Dashboard
-python backend/app.py
+python etl/etl_pipeline.py --past-days 30
+python etl/etl_pipeline.py --air-provider open-meteo        # keyless provider
+python etl/etl_pipeline.py --source saved                   # reuse data/raw/api_raw.csv, no internet
+python etl/etl_pipeline.py --source csv --input path/to/dataset.csv   # a supplied CSV file
 ```
-Open **http://127.0.0.1:5000** — pages: Dashboard, ETL, EDA, Air Quality, Weather, Cities, Data, About. The full EDA report is at `/report`.
+If the API is unreachable the pipeline falls back to the saved raw copy and records that in the report.
+A wrong or missing key stops the run with a clear message instead of hiding the problem.
 
-## 8. What the ETL does
-1. **Extract** – safe read (utf-8 / utf-8-sig / latin-1 fallback), original copied to `data/raw/`.
-2. **Transform** – duplicate removal; type conversion; **Pydantic** schema validation with physical limits (coordinates, humidity 0–100, wind direction 0–360, non-negative pollutants …) with rejected rows quarantined; column-aware missing-value strategy (per-city interpolation → median; mode for categories; no blind zero fill); calendar features rebuilt and cross-checked; derived AQI; IQR/Z-score outlier analysis (extreme pollution values are **retained**, not deleted).
-3. **Load** – cleaned CSV + SQLite table + `reports/etl_report.json` (row/column counts, missing values before/after, duplicates, quality scores).
+## Tests and demos
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q tests          # 16 tests: ETL, validation, idempotent load, API errors, key handling
+python viva_demo.py                # validation / rerun / EDA demos for the viva
+```
 
-## 9. Screenshots
-Add dashboard screenshots to a `screenshots/` folder.
+## Project structure
+```
+config.py                   settings (pydantic-settings), paths, cities, variable metadata
+etl/http_client.py          shared HTTP layer: retries, status codes, key redaction
+etl/openweather_client.py   air pollution (needs key)
+etl/open_meteo_client.py    weather (keyless) and fallback air quality
+etl/extract.py              combines providers, reads CSV sources
+etl/schema.py               Pydantic model AirQualityRecord + validate_records()
+etl/etl_pipeline.py         transform + load + report, command-line entry point
+eda/analysis.py             EDA functions and the five key questions
+streamlit_app.py            dashboard (Overview, ETL pipeline, EDA, Air quality, Weather, Cities, Data, About)
+tests/                      pytest suite
+viva_demo.py                live demos
+```
 
-## 10. Future work
-Phase 02 and later (outside this phase): scikit-learn pipeline and PyTorch/MLflow modelling.
+## Data dictionary
+Identifiers: `timestamp`, `date`, `city`, `latitude`, `longitude`. Pollutants (µg/m³): `pm2_5`, `pm10`, `carbon_monoxide`,
+`nitrogen_dioxide`, `sulphur_dioxide`, `ozone`, plus `nitrogen_monoxide` and `ammonia` (OpenWeather) or `dust` (Open-Meteo).
+Weather: `temperature` (°C), `humidity` (%), `precipitation` (mm), `wind_speed` (km/h), `wind_direction` (°), `pressure` (hPa).
+Derived: `aqi` and `aqi_category` (from PM2.5, US EPA breakpoints, 2024 revision), `year`, `month`, `month_name`, `day`, `week`,
+`day_of_week`, `hour`, `is_weekend`, `season`.
+
+## Design decisions
+- **Missing values are imputed before validation**, so a small gap is repaired instead of rejecting a whole row. Physically impossible values are rejected.
+- **Outliers are analysed (IQR, Z-score) but kept**: pollution spikes are real events.
+- **Idempotent load**: CSV overwritten, SQLite table replaced, rows unique per city and hour.
+- **A numeric AQI is derived from PM2.5 only**, so AQI and PM2.5 correlate by construction.
+
+## Limitations
+- Air-quality values from both providers are model estimates (CAMS-based), not ground-station readings.
+- The APIs give the recent past (Open-Meteo weather: at most 92 days), so seasonal conclusions are limited.
+- Row counts change on every run because the window moves; read them from the ETL page or `reports/etl_report.json`.
+
+## Data sources and licences
+Air quality: [OpenWeather](https://openweathermap.org/api/air-pollution) (ODbL) or [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
+Weather: Open-Meteo.com (CC BY 4.0). Code: MIT (see `LICENSE`).
