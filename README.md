@@ -65,6 +65,13 @@ python etl/etl_pipeline.py --source csv --input path/to/dataset.csv   # a suppli
 If the API is unreachable the pipeline falls back to the saved raw copy and records that in the report.
 A wrong or missing key stops the run with a clear message instead of hiding the problem.
 
+## Dashboard appearance
+The dashboard has a gradient page banner with info chips, a four-step pipeline stepper, accent KPI cards and icon navigation.
+Open the sidebar, **Appearance**:
+- **Colour theme**: Ocean, Forest, Sunset, Violet, Rose or Slate. It changes the banner, buttons, cards and charts.
+  You can also choose it from the link, e.g. `http://localhost:8501/?theme=Forest`.
+- **Mode**: Auto (follows Streamlit's own setting, top-right menu > Settings > Theme), Light or Dark.
+
 ## Tests and demos
 ```bash
 pip install -r requirements-dev.txt

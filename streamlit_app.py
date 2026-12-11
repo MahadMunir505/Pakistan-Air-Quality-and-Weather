@@ -23,15 +23,56 @@ from etl.schema import AirQualityRecord
 st.set_page_config(page_title="Pakistan Air Quality and Weather", page_icon="🌫️", layout="wide")
 
 # =============================================================================== theme
+# Colour themes ("accents") and light / dark mode. Pick them in the sidebar (Appearance) or with ?theme=Ocean in the link.
+ACCENTS = {   # name -> accent on light, accent on dark, banner gradient start / end (dark enough for white text)
+    "Ocean":  dict(light="#0E7490", dark="#38BDF8", b1="#0E7490", b2="#1D4ED8"),
+    "Forest": dict(light="#15803D", dark="#4ADE80", b1="#15803D", b2="#0F766E"),
+    "Sunset": dict(light="#C2410C", dark="#FB923C", b1="#C2410C", b2="#B91C1C"),
+    "Violet": dict(light="#6D28D9", dark="#A78BFA", b1="#6D28D9", b2="#4338CA"),
+    "Rose":   dict(light="#BE123C", dark="#FB7185", b1="#BE123C", b2="#9D174D"),
+    "Slate":  dict(light="#334155", dark="#94A3B8", b1="#334155", b2="#0F172A"),
+}
+MODES = ["Auto", "Light", "Dark"]
 LIGHT = dict(bg="#F2F4F6", card="#FFFFFF", card2="#F7F8FA", border="#E1E5EA", text="#15202B", muted="#5F6B7A",
-             accent="#1F7A8C", accent_soft="rgba(31,122,140,.12)", hover="#EDF0F3", sidebar="#FFFFFF",
-             shadow="0 1px 2px rgba(16,24,40,.06)", grid="#E6EAEE")
+             hover="#EDF0F3", sidebar="#FFFFFF", shadow="0 1px 2px rgba(16,24,40,.06)", grid="#E6EAEE", ok="#2E9560")
 DARK = dict(bg="#0C1218", card="#141C25", card2="#101720", border="#223040", text="#E7ECF1", muted="#8C9AAB",
-            accent="#56B6C9", accent_soft="rgba(86,182,201,.16)", hover="#1A2430", sidebar="#0F161D",
-            shadow="0 1px 2px rgba(0,0,0,.4)", grid="#1F2B38")
-COLORWAY = ["#1F7A8C", "#C9772E", "#6C8EAD", "#B5495B", "#7BA05B", "#8E6BBF", "#D4B13E", "#4D6A6D"]
+            hover="#1A2430", sidebar="#0F161D", shadow="0 1px 2px rgba(0,0,0,.4)", grid="#1F2B38", ok="#5CCB8B")
+BASE_COLORS = ["#C9772E", "#6C8EAD", "#B5495B", "#7BA05B", "#8E6BBF", "#D4B13E", "#4D6A6D", "#2F9E8F", "#9A5B3C"]
 CAT_COLORS = {"Good": "#3FA66B", "Moderate": "#E3C23C", "Unhealthy for Sensitive Groups": "#E58A3A",
               "Unhealthy": "#D9534F", "Very Unhealthy": "#8E5BB8", "Hazardous": "#7A2E45"}
+
+
+def _rgb(hex_color: str) -> tuple[int, int, int]:
+    h = hex_color.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def rgba(hex_color: str, alpha: float) -> str:
+    r, g, b = _rgb(hex_color)
+    return f"rgba({r},{g},{b},{alpha})"
+
+
+def mix(c1: str, c2: str, t: float) -> str:
+    """Blend two hex colours (t=0 -> c1, t=1 -> c2)."""
+    a, b = _rgb(c1), _rgb(c2)
+    return "#" + "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(a, b))
+
+
+def system_prefers_dark() -> bool:
+    try:
+        return st.context.theme.type == "dark"
+    except Exception:   # older Streamlit versions
+        return False
+
+
+def build_palette(accent_name: str, dark: bool) -> dict:
+    p = dict(DARK if dark else LIGHT)
+    a = ACCENTS[accent_name]
+    accent = a["dark"] if dark else a["light"]
+    p.update(accent=accent, accent_soft=rgba(accent, .16 if dark else .12), accent_solid=a["b1"],
+             banner1=a["b1"], banner2=a["b2"])
+    return p
+
 
 STATIC_CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap');
@@ -61,19 +102,20 @@ hr { border-color: var(--border) !important; }
   background-color: transparent !important; color: var(--text) !important; }
 [data-baseweb="popover"] li:hover, [data-baseweb="popover"] [role="option"]:hover { background-color: var(--hover) !important; }
 [data-baseweb="calendar"] [aria-selected="true"], [data-baseweb="calendar"] [aria-selected="true"] * {
-  background-color: var(--accent) !important; color: #fff !important; }
+  background-color: var(--accent_solid) !important; color: #fff !important; }
 [data-baseweb="tag"] { background: var(--accent_soft) !important; }
 [data-baseweb="tag"] span, [data-baseweb="tag"] svg { color: var(--accent) !important; fill: var(--accent) !important; }
 .stButton > button, .stDownloadButton > button {
-  background: var(--accent) !important; color: #fff !important; border: 0 !important;
+  background: var(--accent_solid) !important; color: #fff !important; border: 0 !important;
   border-radius: 10px !important; font-weight: 600 !important; padding: .45rem 1rem; }
 .stButton > button *, .stDownloadButton > button * { color: #fff !important; }
-.stButton > button:hover, .stDownloadButton > button:hover { filter: brightness(1.08); }
+.stButton > button:hover, .stDownloadButton > button:hover { filter: brightness(1.1); }
 [data-testid="stExpander"] { background: var(--card2); border: 1px solid var(--border) !important; border-radius: 12px; }
 [data-testid="stExpander"] summary, [data-testid="stExpander"] summary * { color: var(--text) !important; }
-[data-testid="stSidebar"] [role="radiogroup"] label { padding: .35rem .6rem; border-radius: 10px; width: 100%; }
+[data-testid="stSidebar"] [role="radiogroup"] label { padding: .4rem .7rem; border-radius: 10px; width: 100%; border-left: 3px solid transparent; }
 [data-testid="stSidebar"] [role="radiogroup"] label:hover { background: var(--hover); }
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) { background: var(--accent_soft); font-weight: 700; }
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
+  background: var(--accent_soft); border-left-color: var(--accent); font-weight: 700; }
 code, pre { background: var(--card2) !important; color: var(--text) !important; border-radius: 8px; }
 
 /* cards */
@@ -84,15 +126,53 @@ code, pre { background: var(--card2) !important; color: var(--text) !important; 
 .kpi .l { font-size: .82rem; color: var(--muted); font-weight: 600; }
 .kpi .v { font-size: 1.75rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.25; }
 .kpi .s { font-size: .78rem; color: var(--muted); }
-.hero { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 22px 26px 20px;
-  box-shadow: var(--shadow); margin-bottom: 1.1rem; }
-.hero h1 { margin: 0 0 .15rem 0; font-size: 2rem; padding: 0; }
-.hero .sub { color: var(--muted); font-size: .95rem; margin-bottom: 14px; }
-.scale { display: flex; height: 10px; border-radius: 6px; overflow: hidden; }
+.kpi.accent { background: linear-gradient(135deg, var(--banner1), var(--banner2)); border: 0; }
+.stApp .kpi.accent .l, .stApp .kpi.accent .v, .stApp .kpi.accent .s { color: #fff !important; }
+.stApp .kpi.accent .l, .stApp .kpi.accent .s { opacity: .85; }
+
+/* page header banner with chips */
+.banner { background: linear-gradient(135deg, var(--banner1), var(--banner2)); border-radius: 18px;
+  padding: 24px 28px 22px; margin-bottom: 1.1rem; box-shadow: var(--shadow); }
+.stApp .banner h1 { color: #fff !important; margin: 0; padding: 0; font-size: 1.9rem; }
+.stApp .banner .sub { color: rgba(255,255,255,.86) !important; font-size: .95rem; margin-top: .2rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.stApp .chip-h { background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.3); color: #fff !important;
+  border-radius: 999px; padding: 4px 13px; font-size: .78rem; }
+.stApp .chip-h b { font-weight: 800; color: inherit; }
+.stApp .chip-h.hl { background: #fff; color: var(--banner1) !important; border-color: #fff; }
+.banner .scale { margin-top: 18px; opacity: .95; }
+.stApp .banner .scale-labels { color: rgba(255,255,255,.85) !important; }
+.scale { display: flex; height: 9px; border-radius: 6px; overflow: hidden; }
 .scale div { flex: 1; }
-.scale-labels { display: flex; justify-content: space-between; font-size: .72rem; color: var(--muted); margin-top: 5px; }
+.scale-labels { display: flex; justify-content: space-between; font-size: .72rem; margin-top: 5px; }
+
+/* pipeline stepper */
+.stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: .2rem 0 1.1rem; }
+.step { position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  padding: 14px 16px; box-shadow: var(--shadow); }
+.step:not(:last-child)::after { content: "\\203A"; position: absolute; right: -12px; top: 50%; transform: translateY(-50%);
+  font-size: 1.4rem; color: var(--muted); }
+.step .n { width: 26px; height: 26px; border-radius: 50%; background: var(--accent_solid); color: #fff !important;
+  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: .8rem; }
+.step .t { font-weight: 800; margin-top: 8px; }
+.step .m { font-size: 1.45rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
+.step .s { font-size: .78rem; color: var(--muted); }
+@media (max-width: 900px) { .stepper { grid-template-columns: repeat(2, 1fr); } .step::after { display: none; } }
+
+/* section titles, findings, empty state, chips */
+.section { margin: 1.3rem 0 .5rem; }
+.section h3 { margin: 0; font-size: 1.15rem; font-weight: 800; }
+.stApp .section p { color: var(--muted); margin: .15rem 0 0; font-size: .88rem; }
 .callout { border-left: 4px solid var(--accent); background: var(--accent_soft); padding: 10px 14px;
   border-radius: 0 10px 10px 0; margin: .4rem 0 .6rem; font-size: .95rem; }
+.empty { border: 1.5px dashed var(--border); background: var(--card); border-radius: 16px; padding: 40px 24px;
+  text-align: center; margin-top: 1rem; }
+.empty .ic { font-size: 2rem; }
+.empty .tt { font-size: 1.15rem; font-weight: 800; margin: .3rem 0; }
+.empty .tx { color: var(--muted); max-width: 640px; margin: 0 auto; }
+.chip { display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: .75rem; font-weight: 700;
+  background: var(--hover); color: var(--muted); }
+.stApp .chip.ok { background: rgba(63,166,107,.16); color: var(--ok); }
 .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .75rem; font-weight: 700;
   background: var(--accent_soft); color: var(--accent); }
 .tbl-wrap { overflow: auto; max-height: 460px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
@@ -103,20 +183,22 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .84rem; }
 .tbl tr:hover td { background: var(--hover); }
 """
 
-
-def system_prefers_dark() -> bool:
-    try:
-        return st.context.theme.type == "dark"
-    except Exception:   # older Streamlit versions
-        return False
-
-
-if "dark" not in st.session_state:
-    st.session_state["dark"] = system_prefers_dark()
-DARK_MODE = bool(st.session_state["dark"])
-P = DARK if DARK_MODE else LIGHT
+# ---- session state: accent from ?theme=..., mode Auto/Light/Dark
+if "accent" not in st.session_state:
+    wanted = str(st.query_params.get("theme", "")).capitalize()
+    st.session_state["accent"] = wanted if wanted in ACCENTS else "Ocean"
+if "mode" not in st.session_state:
+    st.session_state["mode"] = "Auto"
+ACCENT = st.session_state["accent"] if st.session_state["accent"] in ACCENTS else "Ocean"
+DARK_MODE = st.session_state["mode"] == "Dark" or (st.session_state["mode"] == "Auto" and system_prefers_dark())
+P = build_palette(ACCENT, DARK_MODE)
+COLORWAY = [P["accent"], *BASE_COLORS]
 _vars = ";".join(f"--{k}:{v}" for k, v in P.items())
 st.markdown(f"<style>:root{{{_vars}}}{STATIC_CSS}</style>", unsafe_allow_html=True)
+try:
+    st.logo(str(config.BASE_DIR / "assets" / "logo.svg"), size="large")
+except Exception:       # older Streamlit versions have no st.logo, or the file is missing
+    pass
 
 _ids = itertools.count()   # unique widget / chart keys, restarts on every script run
 
@@ -130,9 +212,8 @@ def ensure_data() -> None:
         try:
             etl_pipeline.run("api", config.settings.past_days)
         except Exception as exc:
-            st.error(f"Could not build the dataset: {exc}")
-            st.info("Add your free OpenWeather key to `.env` (see README), check the internet connection, "
-                    "or run `python etl/etl_pipeline.py` in a terminal and reload.")
+            empty_state("No data yet", f"Could not build the dataset: {exc}. Add your free OpenWeather key to .env "
+                        "(see README), check the internet connection, or run python etl/etl_pipeline.py in a terminal and reload.")
             st.stop()
 
 
@@ -146,9 +227,6 @@ def load_report(_mtime: float) -> dict:
     return json.loads(config.ETL_REPORT_PATH.read_text(encoding="utf-8"))
 
 
-ensure_data()
-DF = load_data(config.PROCESSED_PATH.stat().st_mtime)
-ETL = load_report(config.ETL_REPORT_PATH.stat().st_mtime)
 
 
 # =============================================================================== UI helpers
@@ -156,8 +234,8 @@ def card():
     return st.container(key=f"card_{next(_ids)}")
 
 
-def kpi(col, label: str, value, sub: str = "") -> None:
-    col.markdown(f'<div class="kpi"><div class="l">{label}</div><div class="v">{value}</div>'
+def kpi(col, label: str, value, sub: str = "", accent: bool = False) -> None:
+    col.markdown(f'<div class="kpi{" accent" if accent else ""}"><div class="l">{label}</div><div class="v">{value}</div>'
                  f'<div class="s">{sub or "&nbsp;"}</div></div>', unsafe_allow_html=True)
 
 
@@ -173,22 +251,63 @@ def html_table(df: pd.DataFrame, max_rows: int | None = None) -> None:
                 unsafe_allow_html=True)
 
 
-def header(title: str, subtitle: str = "") -> None:
-    st.markdown(f"# {title}")
-    if subtitle:
-        st.caption(subtitle)
+def section(title: str, caption: str = "") -> None:
+    cap = f"<p>{caption}</p>" if caption else ""
+    st.markdown(f'<div class="section"><h3>{title}</h3>{cap}</div>', unsafe_allow_html=True)
 
 
-def hero() -> None:
-    scale = "".join(f'<div style="background:{c}"></div>' for c in CAT_COLORS.values())
-    st.markdown(
-        f'<div class="hero"><h1>Pakistan air quality and weather</h1>'
-        f'<div class="sub">Hourly pollution and weather for {DF["city"].nunique()} cities, '
-        f'{DF["timestamp"].min():%d %b} to {DF["timestamp"].max():%d %b %Y}. Phase 01: ETL and exploratory analysis.</div>'
-        f'<div class="scale">{scale}</div>'
-        f'<div class="scale-labels"><span>Good</span><span>Moderate</span><span>Sensitive groups</span>'
-        f'<span>Unhealthy</span><span>Very unhealthy</span><span>Hazardous</span></div></div>',
-        unsafe_allow_html=True)
+def finding(text: str) -> None:
+    callout(f"<b>Finding.</b> {text}")
+
+
+def empty_state(title: str, text: str, icon: str = "🌫️") -> None:
+    st.markdown(f'<div class="empty"><div class="ic">{icon}</div><div class="tt">{title}</div>'
+                f'<div class="tx">{text}</div></div>', unsafe_allow_html=True)
+
+
+def chip(text: str, ok: bool = False) -> str:
+    return f'<span class="chip{" ok" if ok else ""}">{text}</span>'
+
+
+def std_chips() -> list[tuple[str, str, bool]]:
+    """Header chips shown on every page: (label, value, highlighted)."""
+    d = DF
+    return [("Cities", str(d["city"].nunique()), True), ("Records", f"{len(d):,}", False),
+            ("Period", f"{d['timestamp'].min():%d %b} – {d['timestamp'].max():%d %b %Y}", False),
+            ("Last run", f"{pd.Timestamp(ETL['generated_at']):%d %b, %H:%M}", False)]
+
+
+def page_header(title: str, subtitle: str = "", chips: list | None = None, scale: bool = False) -> None:
+    """Gradient banner with the page title, a subtitle and small info chips (chips=[] hides them)."""
+    chips = std_chips() if chips is None else chips
+    chip_html = "".join(f'<span class="chip-h{" hl" if hl else ""}">{lab} <b>{val}</b></span>' for lab, val, hl in chips)
+    scale_html = ""
+    if scale:
+        bars = "".join(f'<div style="background:{c}"></div>' for c in CAT_COLORS.values())
+        scale_html = (f'<div class="scale">{bars}</div><div class="scale-labels"><span>Good</span><span>Moderate</span>'
+                      f'<span>Sensitive groups</span><span>Unhealthy</span><span>Very unhealthy</span><span>Hazardous</span></div>')
+    st.markdown(f'<div class="banner"><h1>{title}</h1><div class="sub">{subtitle}</div>'
+                f'<div class="chips">{chip_html}</div>{scale_html}</div>', unsafe_allow_html=True)
+
+
+def stepper(report: dict) -> None:
+    """The four ETL steps with the row counts of the last run."""
+    ex, tr, ld = report["extract"], report["transform"], report["load"]
+    v = tr["validation"]
+    steps = [
+        ("Extract", f"{tr['rows_in']:,}", f"rows · {ex['origin']}"),
+        ("Transform", f"{tr['duplicates']['removed']:,}", f"duplicates removed · {tr['missing_before_total']:,} gaps filled"),
+        ("Validate", f"{v['rows_valid']:,}", f"passed · {v['rows_rejected']:,} rejected"),
+        ("Load", f"{ld['final_rows']:,}", "rows in the CSV" + (" and SQLite" if ld.get("sqlite_table") else "")),
+    ]
+    html = "".join(f'<div class="step"><div class="n">{i}</div><div class="t">{t}</div><div class="m">{m}</div>'
+                   f'<div class="s">{sub}</div></div>' for i, (t, m, sub) in enumerate(steps, 1))
+    st.markdown(f'<div class="stepper">{html}</div>', unsafe_allow_html=True)
+
+
+def heat_ramp() -> list[str]:
+    """Three-stop colour ramp built from the current accent (for heat-maps)."""
+    return [mix(P["card"], P["accent"], .1), mix(P["card"], P["accent"], .55), P["accent"]]
 
 
 def label(v: str) -> str:
@@ -243,11 +362,17 @@ def temporal(d: pd.DataFrame, var: str, by: str) -> pd.Series:
     return d.groupby("date")[var].mean()
 
 
+# data is loaded here (after the UI helpers, because a failure shows the empty-state card)
+ensure_data()
+DF = load_data(config.PROCESSED_PATH.stat().st_mtime)
+ETL = load_report(config.ETL_REPORT_PATH.stat().st_mtime)
+
+
 # =============================================================================== sidebar
 PAGES = ["Overview", "ETL pipeline", "EDA", "Air quality", "Weather", "Cities", "Data", "About"]
-st.sidebar.markdown("### 🌫️ Air quality Pakistan")
-st.sidebar.toggle("Dark mode", key="dark")
-page = st.sidebar.radio("Page", PAGES, label_visibility="collapsed")
+ICONS = {"Overview": "dashboard", "ETL pipeline": "account_tree", "EDA": "insights", "Air quality": "air",
+         "Weather": "partly_cloudy_day", "Cities": "location_city", "Data": "table_view", "About": "info"}
+page = st.sidebar.radio("Page", PAGES, format_func=lambda p: f":material/{ICONS[p]}: {p}", label_visibility="collapsed")
 
 if page in ("ETL pipeline", "About"):
     df, df_dates, var = DF, DF, "aqi"
@@ -269,12 +394,26 @@ else:
         st.stop()
 
 
+# ---- Appearance options (visible on every page)
+st.sidebar.divider()
+st.sidebar.markdown("**Appearance**")
+st.sidebar.selectbox("Colour theme", list(ACCENTS), key="accent",
+                     help="Changes the accent colour of the banner, buttons, cards and charts. "
+                          "It can also come from the link, e.g. http://localhost:8501/?theme=Forest")
+st.sidebar.radio("Mode", MODES, key="mode", horizontal=True,
+                 help="Auto follows Streamlit's own setting (top-right menu > Settings > Theme). Light and Dark force a mode.")
+st.sidebar.markdown(chip("API key loaded", ok=True) if config.openweather_key() else chip("Keyless provider"),
+                    unsafe_allow_html=True)
+
+
 # =============================================================================== pages
 def page_overview() -> None:
-    hero()
+    page_header("Pakistan air quality and weather",
+                "Hourly pollution and weather for Pakistani cities. Phase 01: ETL and exploratory analysis.", scale=True)
+    stepper(ETL)
     by_city = df.groupby("city")["aqi"].mean()
     c = st.columns(4)
-    kpi(c[0], "Hourly records", f"{len(df):,}", f"{df['city'].nunique()} cities")
+    kpi(c[0], "Hourly records", f"{len(df):,}", f"{df['city'].nunique()} cities", accent=True)
     kpi(c[1], "Average AQI", f"{df['aqi'].mean():.0f}", "from PM2.5, US EPA scale")
     kpi(c[2], "Highest AQI", f"{df['aqi'].max():.0f}", f"{df.loc[df['aqi'].idxmax(), 'city']}")
     kpi(c[3], "Unhealthy hours", f"{100 * (df['aqi'] >= 151).mean():.1f}%", "AQI 151 or more")
@@ -320,15 +459,13 @@ def page_overview() -> None:
 
 
 def page_etl() -> None:
-    header("ETL pipeline", "Extract from the API, transform and validate with pandas and Pydantic, load to CSV.")
+    page_header("ETL pipeline", "Extract from the API, transform and validate with pandas and Pydantic, load to CSV.",
+                [("Source", ETL["extract"]["origin"], True), ("Rows", f"{ETL['transform']['rows_in']:,} → {ETL['load']['final_rows']:,}", False),
+                 ("Last run", f"{pd.Timestamp(ETL['generated_at']):%d %b, %H:%M}", False)])
     ex, tr, ld, q = ETL["extract"], ETL["transform"], ETL["load"], ETL["quality"]
     v, dup = tr["validation"], tr["duplicates"]
 
-    c = st.columns(4)
-    kpi(c[0], "1 · Extracted rows", f"{tr['rows_in']:,}", ex["origin"])
-    kpi(c[1], "2 · Duplicates removed", f"{dup['removed']:,}", f"{dup['remaining']:,} rows remain")
-    kpi(c[2], "3 · Rejected by Pydantic", f"{v['rows_rejected']:,}", f"{v['rows_valid']:,} valid rows")
-    kpi(c[3], "4 · Loaded to CSV", f"{ld['final_rows']:,}", f"{ld['reloaded_rows']:,} rows on reload · {ld['duplicate_keys_after_reload']} duplicate keys")
+    stepper(ETL)
     st.caption(f"Report generated {ETL['generated_at']} · data from {ETL['date_range']['start']} to {ETL['date_range']['end']}")
     st.write("")
 
@@ -450,15 +587,17 @@ def page_etl() -> None:
 
 
 def page_eda() -> None:
-    header("Exploratory data analysis", "Each question is answered with a statistic or plot and a finding computed from the data.")
+    page_header("Exploratory data analysis", "Each question is answered with a statistic or plot and a finding computed from the data.",
+                [("Records", f"{len(df):,}", True), ("Cities", str(df["city"].nunique()), False),
+                 ("Period", f"{df['timestamp'].min():%d %b} – {df['timestamp'].max():%d %b}", False)])
     c = st.columns(4)
-    kpi(c[0], "Records", f"{len(df):,}")
+    kpi(c[0], "Records", f"{len(df):,}", accent=True)
     kpi(c[1], "Features", df.shape[1])
     kpi(c[2], "Cities", df["city"].nunique())
     kpi(c[3], "Period", f"{df['timestamp'].min():%d %b} – {df['timestamp'].max():%d %b}")
     st.write("")
 
-    st.subheader("Five questions")
+    section("Five questions", "Each one has a chart and a finding written from the numbers.")
     for i, q in enumerate(an.key_questions(df), 1):
         with card():
             titled(f"Question {i}: {q.question}")
@@ -471,7 +610,7 @@ def page_eda() -> None:
                 st.code(q.pandas_code, language="python")
         st.write("")
 
-    st.subheader("Distribution and statistics")
+    section("Distribution and statistics")
     a, b = st.columns(2)
     with a, card():
         titled(f"Distribution of {label(var)}")
@@ -495,7 +634,7 @@ def page_eda() -> None:
         titled("Correlation matrix")
         corr = an.correlation_matrix(df)
         fig = px.imshow(corr.rename(index=label, columns=label), text_auto=".2f", zmin=-1, zmax=1, aspect="auto",
-                        color_continuous_scale=["#B5495B", P["card"], "#1F7A8C"])
+                        color_continuous_scale=["#B5495B", P["card"], P["accent"]])
         fig.update_xaxes(tickangle=-40, side="bottom")
         show(fig, 620)
         for t in an.correlation_insights(corr):
@@ -520,7 +659,7 @@ def page_eda() -> None:
 
 
 def page_air() -> None:
-    header("Air quality", "Pollutant levels by city, category and time of day.")
+    page_header("Air quality", "Pollutant levels by city, category and time of day.")
     with card():
         titled("Pollutants by city", "Each pollutant as a percentage of its highest city average, so different units can share one chart.")
         cols = [c for c in an.available(df, list(config.POLLUTANTS)) if c != "aqi"]
@@ -548,7 +687,7 @@ def page_air() -> None:
 
 
 def page_weather() -> None:
-    header("Weather", "Temperature, humidity, wind and pressure, and how they relate to air quality.")
+    page_header("Weather", "Temperature, humidity, wind and pressure, and how they relate to air quality.")
     wvar = st.selectbox("Weather variable", an.available(df, list(config.WEATHER)), format_func=label)
     with card():
         titled(f"{label(wvar)} — daily average")
@@ -567,7 +706,7 @@ def page_weather() -> None:
 
 
 def page_cities() -> None:
-    header("Cities", "Ranking and comparison. The ranking uses all cities in the chosen date range.")
+    page_header("Cities", "Ranking and comparison. The ranking uses all cities in the chosen date range.")
     with card():
         titled("City ranking by mean AQI")
         html_table(an.city_ranking(df_dates).rename(columns=label))
@@ -583,7 +722,7 @@ def page_cities() -> None:
         titled(f"{label(var)} — city by hour of day", "Darker cells mean higher values.")
         heat = df_dates.pivot_table(index="city", columns="hour", values=var, aggfunc="mean")
         fig = px.imshow(heat, aspect="auto", labels={"x": "Hour", "y": "", "color": label(var)},
-                        color_continuous_scale=["#E9F3F5", "#6AB0BD", "#1F5F6E"] if not DARK_MODE else ["#16303A", "#2F7F90", "#9AD6E2"])
+                        color_continuous_scale=heat_ramp())
         show(fig, 360)
     with card():
         titled(f"Weekly {label(var)} by city")
@@ -592,7 +731,7 @@ def page_cities() -> None:
 
 
 def page_data() -> None:
-    header("Cleaned dataset", "The CSV written by the ETL, filtered by the sidebar selections.")
+    page_header("Cleaned dataset", "The CSV written by the ETL, filtered by the sidebar selections.")
     a, b, c = st.columns([3, 3, 1])
     search = a.text_input("Search", placeholder="City, season, category, weekday or date…").strip().lower()
     cols = b.multiselect("Columns", list(DF.columns), default=list(DF.columns))
@@ -613,7 +752,7 @@ def page_data() -> None:
 
 
 def page_about() -> None:
-    header("About")
+    page_header("About", "What this project does and where the data comes from.", [])
     st.markdown(f"""
 **Project.** Phase 01 of *Pakistan Air Quality and Weather*: an ETL pipeline followed by a structured exploratory analysis.
 Machine learning, prediction and MLflow belong to later phases.
