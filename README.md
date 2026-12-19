@@ -66,11 +66,16 @@ If the API is unreachable the pipeline falls back to the saved raw copy and reco
 A wrong or missing key stops the run with a clear message instead of hiding the problem.
 
 ## Dashboard appearance
-The dashboard has a gradient page banner with info chips, a four-step pipeline stepper, accent KPI cards and icon navigation.
+The dashboard uses a **kinetic typography** look: large uppercase variable-font headlines whose letters rise in and ripple,
+a scrolling ticker band, outlined step numerals, hard-edged cards with an accent shadow on hover, and monospace micro-labels.
+Fonts (Anybody, Inter, JetBrains Mono) load from Google Fonts, so the browser needs internet access; without it the
+fallback fonts are used. All motion stops for visitors whose system asks for reduced motion.
+
 Open the sidebar, **Appearance**:
-- **Colour theme**: Ocean, Forest, Sunset, Violet, Rose or Slate. It changes the banner, buttons, cards and charts.
-  You can also choose it from the link, e.g. `http://localhost:8501/?theme=Forest`.
+- **Colour theme**: Ocean, Forest, Sunset, Violet, Rose or Slate. You can also choose it from the link, e.g. `http://localhost:8501/?theme=Forest`.
 - **Mode**: Auto (follows Streamlit's own setting, top-right menu > Settings > Theme), Light or Dark.
+
+This is appearance only. The ETL, validation, EDA and data are unchanged.
 
 ## Tests and demos
 ```bash

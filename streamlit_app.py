@@ -2,9 +2,10 @@
 Pakistan Air Quality and Weather — Phase 01 dashboard (ETL + EDA), built with Streamlit.
 
 Run locally:   streamlit run streamlit_app.py
-Light / dark:  switch with the "Dark mode" toggle in the sidebar.
+Appearance:    kinetic typography (animated variable-font headlines, ticker, hover motion). Sidebar > Appearance: accent colour (Ocean, Forest, Sunset, Violet, Rose, Slate) and Auto / Light / Dark mode.
 """
 import contextlib
+from html import escape as _esc
 import io
 import itertools
 import json
@@ -33,11 +34,13 @@ ACCENTS = {   # name -> accent on light, accent on dark, banner gradient start /
     "Slate":  dict(light="#334155", dark="#94A3B8", b1="#334155", b2="#0F172A"),
 }
 MODES = ["Auto", "Light", "Dark"]
-LIGHT = dict(bg="#F2F4F6", card="#FFFFFF", card2="#F7F8FA", border="#E1E5EA", text="#15202B", muted="#5F6B7A",
-             hover="#EDF0F3", sidebar="#FFFFFF", shadow="0 1px 2px rgba(16,24,40,.06)", grid="#E6EAEE", ok="#2E9560")
-DARK = dict(bg="#0C1218", card="#141C25", card2="#101720", border="#223040", text="#E7ECF1", muted="#8C9AAB",
-            hover="#1A2430", sidebar="#0F161D", shadow="0 1px 2px rgba(0,0,0,.4)", grid="#1F2B38", ok="#5CCB8B")
-BASE_COLORS = ["#C9772E", "#6C8EAD", "#B5495B", "#7BA05B", "#8E6BBF", "#D4B13E", "#4D6A6D", "#2F9E8F", "#9A5B3C"]
+LIGHT = dict(bg="#F2EFE6", card="#FBF9F3", card2="#EAE6DA", border="rgba(13,13,13,.22)", text="#0D0D0D", muted="#55534D",
+             hover="#E6E2D5", sidebar="#ECE8DC", grid="rgba(13,13,13,.14)", ok="#15803D",
+             ink="#0D0D0D", paper="#F2EFE6", rule="#0D0D0D")               # paper + ink
+DARK = dict(bg="#0B0B0C", card="#121214", card2="#19191C", border="rgba(244,242,234,.22)", text="#F4F2EA", muted="#A8A59B",
+            hover="#1D1D20", sidebar="#0F0F11", grid="rgba(244,242,234,.14)", ok="#5CCB8B",
+            ink="#F4F2EA", paper="#0B0B0C", rule="#F4F2EA")                # ink on black
+BASE_COLORS = ["#E4572E", "#17BEBB", "#F2B705", "#3A86FF", "#76B041", "#7D5BA6", "#FF006E", "#8D6E63", "#2E282A"]
 CAT_COLORS = {"Good": "#3FA66B", "Moderate": "#E3C23C", "Unhealthy for Sensitive Groups": "#E58A3A",
               "Unhealthy": "#D9534F", "Very Unhealthy": "#8E5BB8", "Hazardous": "#7A2E45"}
 
@@ -69,118 +72,257 @@ def build_palette(accent_name: str, dark: bool) -> dict:
     p = dict(DARK if dark else LIGHT)
     a = ACCENTS[accent_name]
     accent = a["dark"] if dark else a["light"]
-    p.update(accent=accent, accent_soft=rgba(accent, .16 if dark else .12), accent_solid=a["b1"],
-             banner1=a["b1"], banner2=a["b2"])
+    p.update(accent=accent, accent_soft=rgba(accent, .20 if dark else .13), accent_solid=accent, accent_text=accent if dark else mix(accent, "#0D0D0D", .15),   # a touch darker as text on paper
+             on_accent="#0B0B0C" if dark else "#FFFFFF",                    # text that sits ON the accent colour
+             banner1=accent, banner2=accent)
+    p["shadow"] = f"6px 6px 0 {accent}"
     return p
 
 
+# Web fonts. @import only works at the very top of a style sheet, so it is injected before everything else.
+FONT_IMPORT = ("@import url('https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,100..900"
+               "&family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&display=swap');")
+TICKER = "AIR QUALITY  ●  WEATHER  ●  PAKISTAN  ●  PM2.5  ●  AQI  ●  ETL  ●  PYDANTIC  ●  CSV  ●  EDA  ●  "
+
+
 STATIC_CSS = """
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap');
+:root { --fd: 'Anybody', 'Archivo Black', Impact, 'Arial Narrow', sans-serif;
+        --fb: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        --fm: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace; }
+
+/* ============================================================================================
+   KINETIC TYPOGRAPHY. Type is the interface: huge uppercase variable-font headlines (Anybody:
+   weight 100-900, width 50-150 %), mono micro-labels, hard-edged boxes and one loud accent colour.
+   Things move: letters rise in and ripple, a ticker scrolls, numerals pop and stretch on hover.
+   All motion stops for visitors who ask their system for reduced motion (see the end of this block).
+   ============================================================================================ */
+@keyframes kt-rise   { from { opacity: 0; transform: translateY(105%) rotate(6deg) scaleX(.3); }      /* transform only: no layout shift */
+                       to   { opacity: 1; transform: none; } }
+@keyframes kt-wave   { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.045em); } }
+@keyframes kt-marquee{ from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@keyframes kt-pop    { from { opacity: 0; transform: translateY(.45em) scale(.96); letter-spacing: .08em; }
+                       to   { opacity: 1; transform: none; letter-spacing: -.02em; } }
+@keyframes kt-slide  { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+@keyframes kt-nudge  { 0%, 100% { transform: translate(0, -50%); } 50% { transform: translate(5px, -50%); } }
+@keyframes kt-stripes{ from { background-position: 0 0; } to { background-position: 28px 0; } }
+@keyframes kt-bob    { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-9px) rotate(4deg); } }
+@keyframes kt-blink  { 50% { opacity: 0; } }
+@keyframes kt-drift  { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-26px); } }
+@keyframes kt-draw   { from { background-size: 0% .22em; } to { background-size: 100% .22em; } }
+
 html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
-  background: var(--bg) !important; color: var(--text) !important;
-  font-family: 'Manrope', system-ui, -apple-system, 'Segoe UI', sans-serif !important; }
+  background: var(--bg) !important; color: var(--text) !important; font-family: var(--fb) !important; }
 [data-testid="stHeader"] { background: transparent !important; }
 [data-testid="stHeader"] *, [data-testid="stToolbar"] * { color: var(--text) !important; }
-.block-container { padding-top: 2.2rem; max-width: 1280px; }
-[data-testid="stSidebar"] { background: var(--sidebar) !important; border-right: 1px solid var(--border); }
+.block-container { padding-top: 2rem; max-width: 1320px; }
+[data-testid="stSidebar"] { background: var(--sidebar) !important; border-right: 2px solid var(--rule) !important; }
 [data-testid="stSidebar"] * { color: var(--text); }
-.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp p, .stApp li, .stApp label,
-.stApp [data-testid="stMarkdownContainer"] { color: var(--text); }
-.stApp h1 { font-weight: 800; letter-spacing: -.02em; }
-.stApp h2, .stApp h3 { font-weight: 700; letter-spacing: -.01em; }
+.stApp h1, .stApp h2, .stApp h3, .stApp h4 { font-family: var(--fd) !important; text-transform: uppercase; font-weight: 800;
+  letter-spacing: -.01em; color: var(--text); }
+.stApp p, .stApp li, .stApp label, .stApp [data-testid="stMarkdownContainer"] { color: var(--text); }
+.stApp strong, .stApp b { font-weight: 800; }
+.stApp [data-testid="stMarkdownContainer"] p, .stApp [data-testid="stMarkdownContainer"] li { font-family: var(--fb); }
+[class*="st-key-card_"] [data-testid="stMarkdownContainer"] p > strong:only-child,
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p > strong:only-child {
+  display: inline-block; font-family: var(--fd); text-transform: uppercase; font-size: 1.1rem; font-weight: 850; letter-spacing: -.005em;
+  font-stretch: 100%; transition: font-stretch .4s cubic-bezier(.2,.9,.2,1), letter-spacing .4s; }
+[class*="st-key-card_"]:hover [data-testid="stMarkdownContainer"] p > strong:only-child { font-stretch: 120%; letter-spacing: .01em; }
 .stApp [data-testid="stCaptionContainer"], .stApp small { color: var(--muted) !important; }
-hr { border-color: var(--border) !important; }
+hr { border: 0 !important; height: 2px; background: var(--rule); }
+[data-testid="stWidgetLabel"] p { font-family: var(--fm) !important; text-transform: uppercase; letter-spacing: .12em;
+  font-size: .68rem !important; font-weight: 600; color: var(--muted) !important; }
+.stApp ::selection { background: var(--accent); color: var(--on_accent); }
 
-/* inputs */
-[data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="base-input"], [data-baseweb="textarea"],
-.stTextInput input, .stNumberInput input, .stDateInput input {
-  background: var(--card) !important; color: var(--text) !important; border-color: var(--border) !important; }
-[data-baseweb="select"] *, [data-baseweb="input"] * { color: var(--text) !important; }
-[data-baseweb="popover"] > div, [data-baseweb="popover"] ul, [data-baseweb="menu"], [data-baseweb="calendar"] {
-  background: var(--card) !important; color: var(--text) !important; border: 1px solid var(--border); }
-[data-baseweb="popover"] li, [data-baseweb="popover"] [role="option"], [data-baseweb="calendar"] * {
-  background-color: transparent !important; color: var(--text) !important; }
-[data-baseweb="popover"] li:hover, [data-baseweb="popover"] [role="option"]:hover { background-color: var(--hover) !important; }
+/* ---- sidebar navigation: type that widens and slides when you point at it */
+[data-testid="stSidebar"] [role="radiogroup"] label { padding: .42rem .7rem; width: 100%; border-radius: 0;
+  font-family: var(--fd); text-transform: uppercase; font-weight: 700; letter-spacing: .03em; font-stretch: 100%;
+  transition: padding-left .25s cubic-bezier(.2,.9,.2,1), font-stretch .3s, background .2s, letter-spacing .3s; }
+[data-testid="stSidebar"] [role="radiogroup"] label * { font-family: inherit; }
+[data-testid="stSidebar"] [role="radiogroup"] label:hover { padding-left: 1.25rem; font-stretch: 125%; letter-spacing: .06em; }
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) { background: var(--accent); }
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) * { color: var(--on_accent) !important; }
+[data-testid="stSidebar"] [role="radiogroup"][data-orientation="vertical"] [data-testid="stRadioOption"] > div > div:first-child { display: none; }
+.st-key-mode [role="radiogroup"] { gap: .15rem !important; flex-wrap: nowrap !important; }
+.st-key-mode [role="radiogroup"] label { width: auto; padding: .35rem .5rem; font-size: .8rem; }
+.st-key-mode [role="radiogroup"] label:hover { padding-left: .5rem; font-stretch: 100%; }
+[data-testid="stRadioOption"] > div > div:first-child { background: transparent !important; border: 2px solid var(--rule) !important;
+  border-radius: 0 !important; box-shadow: none !important; }
+[data-testid="stRadioOption"] > div > div:first-child > div { background: transparent !important; border-radius: 0 !important; }
+[data-testid="stRadioOption"][data-selected="true"] > div > div:first-child > div { background: var(--accent) !important; }
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) > div > div:first-child { border-color: var(--on_accent) !important; }
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) > div > div:first-child > div { background: var(--on_accent) !important; }
+
+/* ---- inputs: boxed, they jump out with a hard accent shadow when focused */
+[data-testid="stSelectbox"] [role="group"], [data-testid="stMultiSelect"] [role="group"], [data-testid="stDateInputField"],
+[data-testid="stNumberInputContainer"], [data-testid="stTextInputRootElement"], [data-testid="stTextAreaRootElement"],
+[data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="textarea"] {
+  background: var(--card) !important; color: var(--text) !important; border: 1.5px solid var(--rule) !important;
+  border-radius: 0 !important; box-shadow: none !important; transition: box-shadow .18s, transform .18s; }
+[data-testid="stSelectbox"] [role="group"]:hover, [data-testid="stMultiSelect"] [role="group"]:hover, [data-testid="stDateInputField"]:hover,
+[data-testid="stNumberInputContainer"]:hover, [data-testid="stSelectbox"] [role="group"]:focus-within,
+[data-testid="stMultiSelect"] [role="group"]:focus-within, [data-testid="stDateInputField"]:focus-within,
+[data-testid="stNumberInputContainer"]:focus-within { box-shadow: 4px 4px 0 var(--accent) !important; transform: translate(-2px, -2px); }
+[data-testid="stSelectbox"] input, [data-testid="stMultiSelect"] input, [data-testid="stNumberInputField"],
+[data-testid="stDateInputField"] [contenteditable], [data-baseweb="base-input"], .stTextInput input, .stNumberInput input, .stDateInput input {
+  background: transparent !important; color: var(--text) !important; border: 0 !important; box-shadow: none !important;
+  font-family: var(--fm) !important; font-size: .85rem !important; }
+[data-testid="stSelectbox"] *, [data-testid="stMultiSelect"] *, [data-testid="stDateInputField"] *, [data-testid="stNumberInputContainer"] *,
+[data-baseweb="select"] *, [data-baseweb="input"] * { color: var(--text); }
+[data-testid="stSelectbox"] [role="group"] svg, [data-testid="stMultiSelect"] [role="group"] svg, [data-testid="stDateInputField"] svg,
+[data-testid="stNumberInputContainer"] svg, [data-baseweb="select"] svg { fill: var(--text) !important; color: var(--text) !important; }
+[data-testid="stNumberInputContainer"] button { background: transparent !important; }
+[data-testid="stNumberInputContainer"] button:hover { background: var(--accent) !important; }
+[data-testid="stNumberInputContainer"] button:hover svg { fill: var(--on_accent) !important; }
+[role="listbox"], [data-baseweb="popover"] > div, [data-baseweb="popover"] ul, [data-baseweb="menu"], [data-baseweb="calendar"] {
+  background: var(--card) !important; color: var(--text) !important; border: 0 !important; border-radius: 0 !important; }
+div:has(> [role="listbox"]), [data-baseweb="popover"] > div { background: var(--card) !important; border-radius: 0 !important;
+  border: 1.5px solid var(--rule) !important; box-shadow: 6px 6px 0 var(--accent) !important; }
+[role="option"], [data-baseweb="popover"] li, [data-baseweb="calendar"] * { background-color: transparent !important; color: var(--text) !important;
+  font-family: var(--fm); font-size: .85rem; }
+[role="option"]:hover, [role="option"][data-focused="true"], [data-baseweb="popover"] li:hover { background-color: var(--accent) !important; border-radius: 0 !important; }
+[role="option"]:hover *, [role="option"][data-focused="true"] *, [data-baseweb="popover"] li:hover * { color: var(--on_accent) !important; }
 [data-baseweb="calendar"] [aria-selected="true"], [data-baseweb="calendar"] [aria-selected="true"] * {
-  background-color: var(--accent_solid) !important; color: #fff !important; }
-[data-baseweb="tag"] { background: var(--accent_soft) !important; }
-[data-baseweb="tag"] span, [data-baseweb="tag"] svg { color: var(--accent) !important; fill: var(--accent) !important; }
+  background-color: var(--accent) !important; color: var(--on_accent) !important; }
+[data-tag], [data-baseweb="tag"] { background: var(--accent) !important; border-radius: 0 !important; box-shadow: none !important; }
+[data-tag] *, [data-baseweb="tag"] span, [data-baseweb="tag"] svg { color: var(--on_accent) !important; fill: var(--on_accent) !important;
+  font-family: var(--fm); font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+
+/* ---- buttons: solid ink, the accent floods in from the left on hover */
 .stButton > button, .stDownloadButton > button {
-  background: var(--accent_solid) !important; color: #fff !important; border: 0 !important;
-  border-radius: 10px !important; font-weight: 600 !important; padding: .45rem 1rem; }
-.stButton > button *, .stDownloadButton > button * { color: #fff !important; }
-.stButton > button:hover, .stDownloadButton > button:hover { filter: brightness(1.1); }
-[data-testid="stExpander"] { background: var(--card2); border: 1px solid var(--border) !important; border-radius: 12px; }
+  background: linear-gradient(var(--accent), var(--accent)) no-repeat left / 0% 100%, var(--ink) !important;
+  color: var(--paper) !important; border: 2px solid var(--ink) !important; border-radius: 0 !important;
+  font-family: var(--fd) !important; font-weight: 800 !important; text-transform: uppercase; letter-spacing: .08em;
+  font-stretch: 100%; padding: .55rem 1.4rem; transition: background-size .35s cubic-bezier(.2,.9,.2,1), letter-spacing .3s, font-stretch .3s, transform .2s, box-shadow .2s; }
+.stButton > button *, .stDownloadButton > button * { color: var(--paper) !important; font-family: inherit !important; }
+.stButton > button:hover, .stDownloadButton > button:hover { background-size: 100% 100%, auto !important; letter-spacing: .14em; font-stretch: 125%;
+  transform: translate(-2px, -2px); box-shadow: 4px 4px 0 var(--ink); }
+.stButton > button:hover *, .stDownloadButton > button:hover * { color: var(--on_accent) !important; }
+.stButton > button:active, .stDownloadButton > button:active { transform: translate(1px, 1px); box-shadow: none; }
+.stButton > button:focus-visible, .stDownloadButton > button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+/* ---- expander, code, sliders, progress */
+[data-testid="stExpander"] { background: var(--card); border: 1.5px solid var(--rule) !important; border-radius: 0; }
+[data-testid="stExpander"] details { border: 0 !important; }
+[data-testid="stExpander"] summary { font-family: var(--fd); text-transform: uppercase; font-weight: 800; letter-spacing: .04em; }
 [data-testid="stExpander"] summary, [data-testid="stExpander"] summary * { color: var(--text) !important; }
-[data-testid="stSidebar"] [role="radiogroup"] label { padding: .4rem .7rem; border-radius: 10px; width: 100%; border-left: 3px solid transparent; }
-[data-testid="stSidebar"] [role="radiogroup"] label:hover { background: var(--hover); }
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
-  background: var(--accent_soft); border-left-color: var(--accent); font-weight: 700; }
-code, pre { background: var(--card2) !important; color: var(--text) !important; border-radius: 8px; }
+[data-testid="stExpander"] summary:hover { background: var(--accent_soft); }
+code, pre, [data-testid="stCode"] { background: var(--card2) !important; color: var(--text) !important; border-radius: 0; font-family: var(--fm) !important; }
+pre, [data-testid="stCode"] pre { border-left: 5px solid var(--accent); }
+[data-testid="stSlider"] [data-orientation="horizontal"][style*="relative"] > div:first-child { height: 5px !important; border-radius: 0 !important; }
+[data-testid="stSlider"] [style*="position: absolute"][data-rac] { background: var(--accent) !important; border: 2px solid var(--ink) !important;
+  border-radius: 0 !important; box-shadow: 3px 3px 0 var(--ink) !important; }
+[data-testid="stSliderThumbValue"] p, [data-testid="stSliderTickBar"] p { color: var(--text) !important; font-family: var(--fm) !important; font-size: .72rem !important; }
+[data-testid="stProgressBarTrack"] { background: transparent !important; border: 1.5px solid var(--rule); border-radius: 0 !important;
+  height: 14px !important; overflow: hidden; }
+[data-testid="stProgressBarTrack"] > div { border-radius: 0 !important; background-color: var(--accent) !important;
+  background-image: repeating-linear-gradient(135deg, transparent 0 9px, rgba(0,0,0,.22) 9px 14px) !important;
+  background-size: 28px 28px; animation: kt-stripes .9s linear infinite; }
 
-/* cards */
-[class*="st-key-card_"] { background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-  padding: 1rem 1.15rem .6rem; box-shadow: var(--shadow); }
-.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px;
-  box-shadow: var(--shadow); height: 100%; }
-.kpi .l { font-size: .82rem; color: var(--muted); font-weight: 600; }
-.kpi .v { font-size: 1.75rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.25; }
-.kpi .s { font-size: .78rem; color: var(--muted); }
-.kpi.accent { background: linear-gradient(135deg, var(--banner1), var(--banner2)); border: 0; }
-.stApp .kpi.accent .l, .stApp .kpi.accent .v, .stApp .kpi.accent .s { color: #fff !important; }
-.stApp .kpi.accent .l, .stApp .kpi.accent .s { opacity: .85; }
+/* ---- cards and KPI tiles: hard edges; the accent shadow appears on hover */
+[class*="st-key-card_"] { background: var(--card); border: 1.5px solid var(--rule); border-radius: 0; padding: 1.1rem 1.3rem .7rem;
+  transition: box-shadow .2s; }
+[class*="st-key-card_"]:hover { box-shadow: 6px 6px 0 var(--accent); }
+.kpi { position: relative; background: var(--card); border: 1.5px solid var(--rule); padding: 14px 18px 12px; height: 100%;
+  transition: transform .22s cubic-bezier(.2,.9,.2,1), box-shadow .22s; }
+.kpi:hover { transform: translate(-3px, -3px); box-shadow: 6px 6px 0 var(--accent); }
+.kpi .l { font-family: var(--fm); text-transform: uppercase; letter-spacing: .1em; font-size: .68rem; color: var(--muted); font-weight: 600; }
+.kpi .v { font-family: var(--fd); font-size: clamp(1.5rem, 2.3vw, 2.4rem); font-weight: 800; line-height: 1.08; letter-spacing: -.02em;
+  font-stretch: 100%; overflow-wrap: anywhere; animation: kt-pop .7s cubic-bezier(.2,.9,.2,1) both;
+  transition: font-stretch .35s cubic-bezier(.2,.9,.2,1), font-weight .35s, color .2s; }
+.kpi:hover .v { font-stretch: 118%; font-weight: 900; }
+.kpi .s { font-size: .76rem; color: var(--muted); margin-top: 2px; }
+.stApp .kpi.accent { background: var(--accent); border-color: var(--rule); }
+.stApp .kpi.accent .l, .stApp .kpi.accent .s { color: var(--on_accent) !important; opacity: .85; }
+.stApp .kpi.accent .v { color: var(--on_accent); }
+.stApp .kpi.accent:hover { box-shadow: 6px 6px 0 var(--ink); }
 
-/* page header banner with chips */
-.banner { background: linear-gradient(135deg, var(--banner1), var(--banner2)); border-radius: 18px;
-  padding: 24px 28px 22px; margin-bottom: 1.1rem; box-shadow: var(--shadow); }
-.stApp .banner h1 { color: #fff !important; margin: 0; padding: 0; font-size: 1.9rem; }
-.stApp .banner .sub { color: rgba(255,255,255,.86) !important; font-size: .95rem; margin-top: .2rem; }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.stApp .chip-h { background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.3); color: #fff !important;
-  border-radius: 999px; padding: 4px 13px; font-size: .78rem; }
-.stApp .chip-h b { font-weight: 800; color: inherit; }
-.stApp .chip-h.hl { background: #fff; color: var(--banner1) !important; border-color: #fff; }
-.banner .scale { margin-top: 18px; opacity: .95; }
-.stApp .banner .scale-labels { color: rgba(255,255,255,.85) !important; }
-.scale { display: flex; height: 9px; border-radius: 6px; overflow: hidden; }
-.scale div { flex: 1; }
-.scale-labels { display: flex; justify-content: space-between; font-size: .72rem; margin-top: 5px; }
+/* ---- page hero: the headline is the page */
+.kt-hero { position: relative; overflow: hidden; border-top: 4px solid var(--rule); padding: 14px 0 0; margin-bottom: 1.6rem; }
+.kt-hero::after { content: attr(data-n); position: absolute; right: 0; top: -.12em; font-family: var(--fd); font-weight: 900;
+  font-size: clamp(6rem, 17vw, 14rem); line-height: 1; color: transparent; -webkit-text-stroke: 1.5px var(--rule); opacity: .16;
+  pointer-events: none; animation: kt-drift 9s ease-in-out infinite; }
+.kt-eyebrow { display: flex; gap: 14px; font-family: var(--fm); font-size: .72rem; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--muted); font-weight: 600; }
+.kt-eyebrow span:first-child { color: var(--accent_text); font-weight: 800; }
+.stApp .kt-hero h1.kt-title { position: relative; z-index: 1; margin: .18em 0 .1em; padding: 0; font-family: var(--fd) !important; text-transform: uppercase;
+  font-weight: 850; line-height: .94; letter-spacing: -.025em; font-size: clamp(2.6rem, 6.2vw, 5.6rem); color: var(--text); }
+.stApp .kt-hero h1.kt-title.long { font-size: clamp(2rem, 4.5vw, 3.9rem); }
+.kt-hero [data-testid="stHeaderActionElements"], .kt-hero h1 a { display: none !important; }   /* no auto anchor-link icon on the headline */
+.kt-title .w { display: inline-block; white-space: nowrap; margin-right: .22em; }
+.kt-title .c { display: inline-block; font-stretch: 100%; font-weight: 850; will-change: transform;
+  animation: kt-rise .85s cubic-bezier(.2,.9,.2,1) calc(var(--i) * 42ms) both, kt-wave 4.8s ease-in-out calc(1.6s + var(--i) * 110ms) infinite;
+  transition: font-stretch .3s cubic-bezier(.2,.9,.2,1), color .2s, margin .3s; }
+.kt-title .c:hover { font-stretch: 140%; color: var(--accent_text); margin: 0 .04em; animation-play-state: running, paused; }
+.stApp .kt-hero .sub { position: relative; z-index: 1; font-family: var(--fm); font-size: .88rem; color: var(--muted) !important; max-width: 70ch; }
+.kt-hero .sub::after { content: "_"; margin-left: 2px; color: var(--accent_text); animation: kt-blink 1s steps(1) infinite; }
+.chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.stApp .chip-h { font-family: var(--fm); font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; padding: 5px 11px;
+  border: 1.5px solid var(--rule); background: var(--card); color: var(--muted) !important; transition: transform .2s, background .2s; }
+.stApp .chip-h b { color: var(--text); font-weight: 800; }
+.stApp .chip-h:hover { transform: translateY(-3px); }
+.stApp .chip-h.hl { background: var(--accent); border-color: var(--rule); color: var(--on_accent) !important; }
+.stApp .chip-h.hl b { color: var(--on_accent); }
+.kt-ticker { position: relative; z-index: 1; margin-top: 18px; overflow: hidden; background: var(--accent); border-block: 2px solid var(--rule); }
+.kt-track { display: flex; width: max-content; animation: kt-marquee 32s linear infinite; }
+.kt-track span { flex: none; padding: 7px 0; font-family: var(--fd); font-weight: 800; text-transform: uppercase; font-size: .85rem;
+  letter-spacing: .16em; white-space: pre; color: var(--on_accent); }
+.kt-ticker:hover .kt-track { animation-play-state: paused; }
+.kt-hero .scale { margin-top: 18px; }
+.stApp .kt-hero .scale-labels { color: var(--muted) !important; font-family: var(--fm); text-transform: uppercase; letter-spacing: .06em; }
+.scale { display: flex; height: 12px; overflow: hidden; border: 1.5px solid var(--rule); }
+.scale div { flex: 1; transition: flex .35s cubic-bezier(.2,.9,.2,1); }
+.scale div:hover { flex: 2.4; }
+.scale-labels { display: flex; justify-content: space-between; font-size: .66rem; margin-top: 6px; }
 
-/* pipeline stepper */
-.stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: .2rem 0 1.1rem; }
-.step { position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-  padding: 14px 16px; box-shadow: var(--shadow); }
-.step:not(:last-child)::after { content: "\\203A"; position: absolute; right: -12px; top: 50%; transform: translateY(-50%);
-  font-size: 1.4rem; color: var(--muted); }
-.step .n { width: 26px; height: 26px; border-radius: 50%; background: var(--accent_solid); color: #fff !important;
-  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: .8rem; }
-.step .t { font-weight: 800; margin-top: 8px; }
-.step .m { font-size: 1.45rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
-.step .s { font-size: .78rem; color: var(--muted); }
+/* ---- pipeline stepper: outlined numerals fill with colour */
+.stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; margin: .4rem 0 1.5rem; }
+.step { position: relative; overflow: visible; background: var(--card); border: 1.5px solid var(--rule); padding: 14px 16px 12px;
+  transition: transform .22s cubic-bezier(.2,.9,.2,1), box-shadow .22s; }
+.step:hover { transform: translate(-3px, -3px); box-shadow: 6px 6px 0 var(--accent); }
+.step:not(:last-child)::after { content: "\\203A"; position: absolute; right: -19px; top: 50%; font-family: var(--fd); font-weight: 900;
+  font-size: 1.7rem; color: var(--accent_text); animation: kt-nudge 1.4s ease-in-out infinite; }
+.step .n { position: absolute; top: 4px; right: 12px; font-family: var(--fd); font-weight: 900; font-size: 3.3rem; line-height: 1;
+  color: transparent; -webkit-text-stroke: 1.5px var(--rule); transition: color .25s, -webkit-text-stroke-color .25s, font-stretch .3s; font-stretch: 100%; }
+.step:hover .n { color: var(--accent); -webkit-text-stroke-color: var(--accent); font-stretch: 125%; }
+.step .t { font-family: var(--fm); text-transform: uppercase; letter-spacing: .12em; font-size: .7rem; font-weight: 700; color: var(--muted); }
+.step .m { font-family: var(--fd); font-size: clamp(1.5rem, 2.2vw, 2.3rem); font-weight: 850; line-height: 1.1; letter-spacing: -.02em; margin-top: 6px;
+  animation: kt-pop .7s cubic-bezier(.2,.9,.2,1) both; }
+.step .s { font-size: .76rem; color: var(--muted); }
 @media (max-width: 900px) { .stepper { grid-template-columns: repeat(2, 1fr); } .step::after { display: none; } }
 
-/* section titles, findings, empty state, chips */
-.section { margin: 1.3rem 0 .5rem; }
-.section h3 { margin: 0; font-size: 1.15rem; font-weight: 800; }
-.stApp .section p { color: var(--muted); margin: .15rem 0 0; font-size: .88rem; }
-.callout { border-left: 4px solid var(--accent); background: var(--accent_soft); padding: 10px 14px;
-  border-radius: 0 10px 10px 0; margin: .4rem 0 .6rem; font-size: .95rem; }
-.empty { border: 1.5px dashed var(--border); background: var(--card); border-radius: 16px; padding: 40px 24px;
-  text-align: center; margin-top: 1rem; }
-.empty .ic { font-size: 2rem; }
-.empty .tt { font-size: 1.15rem; font-weight: 800; margin: .3rem 0; }
+/* ---- section titles, findings, empty state, chips, tables */
+.section { margin: 1.9rem 0 .7rem; border-top: 3px solid var(--rule); padding-top: .65rem; }
+.section h3 { margin: 0; font-family: var(--fd) !important; text-transform: uppercase; font-weight: 900; line-height: 1;
+  font-size: clamp(1.4rem, 2.6vw, 2.2rem); letter-spacing: -.02em; font-stretch: 100%;
+  transition: font-stretch .45s cubic-bezier(.2,.9,.2,1), letter-spacing .45s; }
+.section:hover h3 { font-stretch: 130%; letter-spacing: .01em; }
+.stApp .section p { color: var(--muted); font-family: var(--fm); font-size: .76rem; margin: .4rem 0 0; }
+.callout { border-left: 6px solid var(--accent); background: var(--accent_soft); padding: 11px 16px; margin: .5rem 0 .8rem; font-size: .93rem;
+  animation: kt-slide .6s cubic-bezier(.2,.9,.2,1) both; }
+.empty { border: 2px dashed var(--rule); background: var(--card); padding: 44px 24px; text-align: center; margin-top: 1rem; }
+.empty .ic { font-size: 2.2rem; display: inline-block; animation: kt-bob 2.4s ease-in-out infinite; }
+.empty .tt { font-family: var(--fd); text-transform: uppercase; font-weight: 900; font-size: clamp(1.5rem, 3vw, 2.4rem); letter-spacing: -.02em; margin: .3rem 0; }
 .empty .tx { color: var(--muted); max-width: 640px; margin: 0 auto; }
-.chip { display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: .75rem; font-weight: 700;
-  background: var(--hover); color: var(--muted); }
-.stApp .chip.ok { background: rgba(63,166,107,.16); color: var(--ok); }
-.pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .75rem; font-weight: 700;
-  background: var(--accent_soft); color: var(--accent); }
-.tbl-wrap { overflow: auto; max-height: 460px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
-table.tbl { width: 100%; border-collapse: collapse; font-size: .84rem; }
-.tbl th { position: sticky; top: 0; background: var(--card2); color: var(--muted); text-align: left !important;
-  padding: 8px 12px; font-weight: 700; white-space: nowrap; border-bottom: 1px solid var(--border); }
-.tbl td { padding: 7px 12px; border-top: 1px solid var(--border); color: var(--text); white-space: nowrap; }
-.tbl tr:hover td { background: var(--hover); }
+.chip { display: inline-block; padding: 3px 10px; font-family: var(--fm); font-size: .68rem; text-transform: uppercase; letter-spacing: .08em;
+  font-weight: 700; border: 1.5px solid var(--rule); background: var(--card); color: var(--muted); }
+.stApp .chip.ok { color: var(--ok); border-color: var(--ok); }
+.pill { display: inline-block; padding: 2px 9px; font-family: var(--fm); font-size: .68rem; text-transform: uppercase; font-weight: 700;
+  background: var(--accent); color: var(--on_accent); }
+.tbl-wrap { overflow: auto; max-height: 460px; border: 1.5px solid var(--rule); background: var(--card); }
+table.tbl { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.tbl th { position: sticky; top: 0; background: var(--card); color: var(--text); text-align: left !important; padding: 9px 12px;
+  font-family: var(--fm); font-size: .66rem; text-transform: uppercase; letter-spacing: .1em; font-weight: 700; white-space: nowrap;
+  border-bottom: 2px solid var(--rule); }
+.tbl td { padding: 7px 12px; border-top: 1px solid var(--border); color: var(--text); white-space: nowrap; font-family: var(--fm); font-size: .78rem; }
+.tbl td:first-child { font-family: var(--fb); font-weight: 700; }
+.tbl tr { transition: background .15s; }
+.tbl tr:hover td { background: var(--accent_soft); }
+
+/* ---- reduced motion: no animation, no sliding, no growing */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .kt-title .c { opacity: 1 !important; transform: none !important; }
+}
 """
 
 # ---- session state: accent from ?theme=..., mode Auto/Light/Dark
@@ -193,8 +335,9 @@ ACCENT = st.session_state["accent"] if st.session_state["accent"] in ACCENTS els
 DARK_MODE = st.session_state["mode"] == "Dark" or (st.session_state["mode"] == "Auto" and system_prefers_dark())
 P = build_palette(ACCENT, DARK_MODE)
 COLORWAY = [P["accent"], *BASE_COLORS]
+px.defaults.color_discrete_sequence = COLORWAY      # charts built with px use the theme colours
 _vars = ";".join(f"--{k}:{v}" for k, v in P.items())
-st.markdown(f"<style>:root{{{_vars}}}{STATIC_CSS}</style>", unsafe_allow_html=True)
+st.markdown(f"<style>{FONT_IMPORT}:root{{{_vars}}}{STATIC_CSS}</style>", unsafe_allow_html=True)
 try:
     st.logo(str(config.BASE_DIR / "assets" / "logo.svg"), size="large")
 except Exception:       # older Streamlit versions have no st.logo, or the file is missing
@@ -278,7 +421,8 @@ def std_chips() -> list[tuple[str, str, bool]]:
 
 
 def page_header(title: str, subtitle: str = "", chips: list | None = None, scale: bool = False) -> None:
-    """Gradient banner with the page title, a subtitle and small info chips (chips=[] hides them)."""
+    """Kinetic hero: page number + name, a headline whose letters animate, a subtitle, info chips (chips=[] hides them)
+    and a scrolling ticker band. Purely presentational; the motion is CSS and stops for 'reduced motion'."""
     chips = std_chips() if chips is None else chips
     chip_html = "".join(f'<span class="chip-h{" hl" if hl else ""}">{lab} <b>{val}</b></span>' for lab, val, hl in chips)
     scale_html = ""
@@ -286,8 +430,21 @@ def page_header(title: str, subtitle: str = "", chips: list | None = None, scale
         bars = "".join(f'<div style="background:{c}"></div>' for c in CAT_COLORS.values())
         scale_html = (f'<div class="scale">{bars}</div><div class="scale-labels"><span>Good</span><span>Moderate</span>'
                       f'<span>Sensitive groups</span><span>Unhealthy</span><span>Very unhealthy</span><span>Hazardous</span></div>')
-    st.markdown(f'<div class="banner"><h1>{title}</h1><div class="sub">{subtitle}</div>'
-                f'<div class="chips">{chip_html}</div>{scale_html}</div>', unsafe_allow_html=True)
+    n = PAGES.index(page) + 1 if page in PAGES else 0
+    i, words = 0, []
+    for word in title.split(" "):                                            # one span per letter, so each can move on its own
+        letters = []
+        for ch in word:
+            letters.append(f'<span class="c" style="--i:{i}" aria-hidden="true">{_esc(ch)}</span>')
+            i += 1
+        i += 1
+        words.append(f'<span class="w">{"".join(letters)}</span>')
+    long_cls = " long" if len(title) > 22 else ""
+    ticker = f'<div class="kt-ticker" aria-hidden="true"><div class="kt-track"><span>{TICKER * 3}</span><span>{TICKER * 3}</span></div></div>'
+    st.markdown(
+        f'<div class="kt-hero" data-n="{n:02d}"><div class="kt-eyebrow"><span>{n:02d} / {len(PAGES):02d}</span><span>{_esc(page)}</span></div>'
+        f'<h1 class="kt-title{long_cls}" aria-label="{_esc(title)}">{" ".join(words)}</h1><div class="sub">{subtitle}</div>'
+        f'<div class="chips">{chip_html}</div>{scale_html}{ticker}</div>', unsafe_allow_html=True)
 
 
 def stepper(report: dict) -> None:
@@ -318,9 +475,9 @@ def style(fig: go.Figure, height: int = 340) -> go.Figure:
     fig.update_layout(
         template="plotly_dark" if DARK_MODE else "plotly_white", height=height, colorway=COLORWAY,
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Manrope, system-ui, sans-serif", color=P["text"], size=12),
+        font=dict(family="Inter, system-ui, sans-serif", color=P["text"], size=12),
         margin=dict(l=8, r=8, t=28, b=8), legend_title_text="",
-        hoverlabel=dict(bgcolor=P["card"], font_color=P["text"], bordercolor=P["border"]))
+        hoverlabel=dict(bgcolor=P["ink"], font_color=P["paper"], bordercolor=P["accent"], font_family="JetBrains Mono, monospace"))
     fig.update_xaxes(gridcolor=P["grid"], zerolinecolor=P["grid"], linecolor=P["border"], title_text="")
     fig.update_yaxes(gridcolor=P["grid"], zerolinecolor=P["grid"], linecolor=P["border"])
     return fig

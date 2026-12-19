@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-10T18:16:32",
+  "generated_at": "2026-12-15T17:24:55",
   "extract": {
     "origin": "Live API call",
     "fallback_reason": null,
@@ -30,7 +30,7 @@
       "Rawalpindi",
       "Sialkot"
     ],
-    "original_rows": 14590,
+    "original_rows": 14580,
     "original_columns": 17,
     "column_names": [
       "timestamp",
@@ -52,11 +52,11 @@
       "pressure"
     ],
     "attribution": "Air quality: OpenWeather (ODbL) or Open-Meteo/CAMS (CC BY 4.0); weather: Open-Meteo.com (CC BY 4.0)",
-    "fetched_at": "2026-12-10T18:16:32"
+    "fetched_at": "2026-12-15T17:24:54"
   },
   "transform": {
-    "rows_in": 14590,
-    "rows_out": 14590,
+    "rows_in": 14580,
+    "rows_out": 14580,
     "missing_before": {
       "timestamp": 0,
       "city": 0,
@@ -114,7 +114,7 @@
       "full_row_duplicates": 0,
       "city_timestamp_duplicates": 0,
       "removed": 0,
-      "remaining": 14590
+      "remaining": 14580
     },
     "types": {
       "unparseable_values_set_to_missing": 0,
@@ -139,8 +139,8 @@
       }
     },
     "validation": {
-      "rows_checked": 14590,
-      "rows_valid": 14590,
+      "rows_checked": 14580,
+      "rows_valid": 14580,
       "rows_rejected": 0,
       "errors_by_constraint": {},
       "rules": {
@@ -167,89 +167,89 @@
     "outliers": [
       {
         "variable": "pm10",
-        "q1": 35.7,
-        "q3": 96.6,
-        "iqr_lower": -55.65,
-        "iqr_upper": 187.95,
-        "iqr_outliers": 871,
-        "zscore_outliers": 298,
+        "q1": 36.18,
+        "q3": 99.4,
+        "iqr_lower": -58.66,
+        "iqr_upper": 194.24,
+        "iqr_outliers": 788,
+        "zscore_outliers": 282,
         "max": 504.8,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       },
       {
         "variable": "pm2_5",
-        "q1": 27.5,
-        "q3": 86.1,
-        "iqr_lower": -60.4,
-        "iqr_upper": 174.0,
-        "iqr_outliers": 856,
-        "zscore_outliers": 301,
+        "q1": 28.5,
+        "q3": 90.15,
+        "iqr_lower": -63.97,
+        "iqr_upper": 182.62,
+        "iqr_outliers": 776,
+        "zscore_outliers": 292,
         "max": 502.9,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       },
       {
         "variable": "carbon_monoxide",
-        "q1": 495.0,
-        "q3": 1507.75,
-        "iqr_lower": -1024.12,
-        "iqr_upper": 3026.88,
-        "iqr_outliers": 785,
-        "zscore_outliers": 277,
+        "q1": 528.0,
+        "q3": 1554.0,
+        "iqr_lower": -1011.0,
+        "iqr_upper": 3093.0,
+        "iqr_outliers": 727,
+        "zscore_outliers": 265,
         "max": 7483.0,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       },
       {
         "variable": "nitrogen_dioxide",
-        "q1": 10.4,
-        "q3": 51.27,
-        "iqr_lower": -50.91,
-        "iqr_upper": 112.59,
-        "iqr_outliers": 361,
-        "zscore_outliers": 120,
+        "q1": 11.2,
+        "q3": 52.3,
+        "iqr_lower": -50.45,
+        "iqr_upper": 113.95,
+        "iqr_outliers": 322,
+        "zscore_outliers": 118,
         "max": 190.0,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       },
       {
         "variable": "sulphur_dioxide",
-        "q1": 7.03,
-        "q3": 17.5,
-        "iqr_lower": -8.69,
-        "iqr_upper": 33.21,
-        "iqr_outliers": 603,
-        "zscore_outliers": 281,
+        "q1": 7.3,
+        "q3": 18.0,
+        "iqr_lower": -8.75,
+        "iqr_upper": 34.05,
+        "iqr_outliers": 595,
+        "zscore_outliers": 274,
         "max": 102.9,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       },
       {
         "variable": "ozone",
-        "q1": 23.0,
-        "q3": 100.0,
-        "iqr_lower": -92.5,
-        "iqr_upper": 215.5,
-        "iqr_outliers": 15,
-        "zscore_outliers": 18,
+        "q1": 21.0,
+        "q3": 97.0,
+        "iqr_lower": -93.0,
+        "iqr_upper": 211.0,
+        "iqr_outliers": 18,
+        "zscore_outliers": 19,
         "max": 241.0,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       },
       {
         "variable": "dust",
         "q1": 2.0,
-        "q3": 21.0,
-        "iqr_lower": -26.5,
-        "iqr_upper": 49.5,
-        "iqr_outliers": 1003,
-        "zscore_outliers": 195,
-        "max": 633.0,
+        "q3": 19.0,
+        "iqr_lower": -23.5,
+        "iqr_upper": 44.5,
+        "iqr_outliers": 1036,
+        "zscore_outliers": 214,
+        "max": 564.0,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       },
       {
         "variable": "temperature",
-        "q1": 16.0,
-        "q3": 24.8,
-        "iqr_lower": 2.8,
-        "iqr_upper": 38.0,
-        "iqr_outliers": 0,
-        "zscore_outliers": 0,
+        "q1": 14.9,
+        "q3": 24.0,
+        "iqr_lower": 1.25,
+        "iqr_upper": 37.65,
+        "iqr_outliers": 18,
+        "zscore_outliers": 11,
         "max": 37.9,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       },
@@ -270,30 +270,30 @@
         "q3": 0.0,
         "iqr_lower": 0.0,
         "iqr_upper": 0.0,
-        "iqr_outliers": 549,
-        "zscore_outliers": 142,
-        "max": 11.9,
+        "iqr_outliers": 440,
+        "zscore_outliers": 124,
+        "max": 10.7,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       },
       {
         "variable": "wind_speed",
         "q1": 2.4,
-        "q3": 6.6,
-        "iqr_lower": -3.9,
-        "iqr_upper": 12.9,
-        "iqr_outliers": 300,
-        "zscore_outliers": 134,
-        "max": 25.6,
+        "q3": 6.4,
+        "iqr_lower": -3.6,
+        "iqr_upper": 12.4,
+        "iqr_outliers": 274,
+        "zscore_outliers": 126,
+        "max": 25.3,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       },
       {
         "variable": "pressure",
-        "q1": 1015.2,
+        "q1": 1015.4,
         "q3": 1019.1,
-        "iqr_lower": 1009.35,
-        "iqr_upper": 1024.95,
-        "iqr_outliers": 80,
-        "zscore_outliers": 31,
+        "iqr_lower": 1009.85,
+        "iqr_upper": 1024.65,
+        "iqr_outliers": 111,
+        "zscore_outliers": 34,
         "max": 1025.8,
         "decision": "Kept - inside physical limits, treated as a genuine extreme"
       }
@@ -311,7 +311,7 @@
       "Sialkot": 0
     },
     "transformations": [
-      "Duplicates: 0 removed (a city can have only one reading per hour); 14,590 rows remain",
+      "Duplicates: 0 removed (a city can have only one reading per hour); 14,580 rows remain",
       "Types: timestamp -> datetime, 15 measurement columns -> float, city text trimmed. 0 unparseable values became missing",
       "Missing values: none found - no imputation needed",
       "Validation (Pydantic): 0 rows broke a constraint and were quarantined in rejected_records.csv; the pipeline continued",
@@ -321,12 +321,12 @@
   },
   "load": {
     "csv_path": "data\\processed\\cleaned_dataset.csv",
-    "final_rows": 14590,
+    "final_rows": 14580,
     "final_columns": 29,
-    "reloaded_rows": 14590,
+    "reloaded_rows": 14580,
     "duplicate_keys_after_reload": 0,
     "sqlite_table": "air_quality",
-    "sqlite_rows": 14590,
+    "sqlite_rows": 14580,
     "rejected_rows_written": 0,
     "status": "Ready"
   },
@@ -338,8 +338,8 @@
     "rows_retained_pct": 100.0
   },
   "date_range": {
-    "start": "2026-10-11 00:00:00",
-    "end": "2026-12-10 18:00:00"
+    "start": "2026-10-16 00:00:00",
+    "end": "2026-12-15 17:00:00"
   },
   "cities": [
     "Faisalabad",
