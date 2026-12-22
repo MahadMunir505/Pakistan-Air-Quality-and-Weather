@@ -1,10 +1,4 @@
-"""
-Central configuration: paths, API settings and variable metadata.
 
-Secrets are read with **pydantic-settings** (class `Settings`): it loads OPENWEATHER_API_KEY from a local
-`.env` file or from a real environment variable. The key is never written in the code and never committed
-(`.env` is in `.gitignore`); `SecretStr` also keeps it out of repr() and logs.
-"""
 from pathlib import Path
 from typing import Literal
 
