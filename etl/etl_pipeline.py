@@ -1,18 +1,4 @@
-"""
-ETL pipeline — Pakistan Air Quality and Weather (Phase 01)
 
-EXTRACT   live API calls (etl/extract.py): OpenWeather air pollution (free key from .env) + Open-Meteo weather;
-          an untouched raw copy is saved to data/raw/
-TRANSFORM remove duplicates -> fix types -> handle missing values -> validate with Pydantic (etl/schema.py)
-          -> add calendar features + AQI -> outlier analysis
-LOAD      cleaned CSV (index=False, overwritten every run, so a rerun never adds duplicates) + SQLite table
-
-Usage
-    python etl/etl_pipeline.py                        # live API call (default)
-    python etl/etl_pipeline.py --past-days 30
-    python etl/etl_pipeline.py --source saved         # reuse data/raw/api_raw.csv (no internet)
-    python etl/etl_pipeline.py --source csv --input path/to/dataset.csv
-"""
 import argparse
 import json
 import shutil
