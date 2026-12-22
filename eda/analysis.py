@@ -1,9 +1,3 @@
-"""
-EDA functions (used by the Streamlit dashboard and by viva_demo.py).
-
-Structured EDA = a clear QUESTION -> the statistic/plot that answers it -> a plain-language FINDING.
-The five questions are in `key_questions(df)`; every sentence of every finding is computed from the data.
-"""
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,9 +23,6 @@ def load_clean_data(path: Path = config.PROCESSED_PATH) -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(f"{path} not found. Run `python etl/etl_pipeline.py` first.")
     return pd.read_csv(path, parse_dates=["timestamp", "date"])
-
-
-# ------------------------------------------------------------------ general statistics
 def descriptive_statistics(df: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for col in available(df):
@@ -94,9 +85,6 @@ def correlation_insights(corr: pd.DataFrame, target: str = "aqi") -> list[str]:
 def city_ranking(df: pd.DataFrame) -> pd.DataFrame:
     cols = available(df)
     return df.groupby("city")[cols].mean().round(2).sort_values("aqi", ascending=False).reset_index()
-
-
-# ------------------------------------------------------------------ structured EDA questions
 @dataclass
 class Question:
     key: str
@@ -160,9 +148,6 @@ def key_questions(df: pd.DataFrame) -> list[Question]:
         f"Across all cities it is {100 * (df['aqi'] >= 151).mean():.1f}%.",
         '(df["aqi"] >= 151).groupby(df["city"]).mean() * 100'))
     return qs
-
-
-# ------------------------------------------------------------------ "ask your own question" helper
 def custom_query(df: pd.DataFrame, group_by: str, var: str, agg: str, city: str | None = None) -> tuple[pd.Series, str]:
     """Group-by on any column; returns the result and the equivalent pandas code."""
     d = df if not city or city == "All cities" else df[df["city"] == city]
