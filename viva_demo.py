@@ -6,6 +6,7 @@ Viva helper — three short live demos that match the rubric.
     python viva_demo.py eda          # reload the CSV and answer a question live with pandas
     python viva_demo.py              # all three
 """
+import logging
 import sys
 import tempfile
 from pathlib import Path
@@ -59,6 +60,7 @@ def demo_eda() -> None:
 
 if __name__ == "__main__":
     demos = {"validation": demo_validation, "rerun": demo_rerun, "eda": demo_eda}
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     chosen = sys.argv[1:] or list(demos)
     for name in chosen:
         if name not in demos:

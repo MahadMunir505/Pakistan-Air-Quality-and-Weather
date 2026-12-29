@@ -25,7 +25,8 @@ settings = Settings()
 
 def openweather_key() -> str:
     """The OpenWeather key as a plain string ('' when none is configured)."""
-    return settings.openweather_api_key.get_secret_value().strip()
+    key = settings.openweather_api_key.get_secret_value().strip()
+    return "" if key == "your_key_here" else key
 
 
 def resolve_air_provider(requested: str | None = None) -> str:
@@ -69,7 +70,7 @@ CITIES = {
 # ------------------------------------------------------------------ variable metadata
 # The dashboard shows only the columns that exist in the loaded dataset (the last three depend on the provider).
 POLLUTANTS = {
-    "aqi": "AQI (from PM2.5)",
+    "aqi": "AQI (24h avg PM2.5)",
     "pm2_5": "PM2.5 (µg/m³)",
     "pm10": "PM10 (µg/m³)",
     "carbon_monoxide": "CO (µg/m³)",

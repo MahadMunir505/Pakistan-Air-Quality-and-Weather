@@ -571,7 +571,7 @@ def page_overview() -> None:
     by_city = df.groupby("city")["aqi"].mean()
     c = st.columns(4)
     kpi(c[0], "Hourly records", f"{len(df):,}", f"{df['city'].nunique()} cities", accent=True)
-    kpi(c[1], "Average AQI", f"{df['aqi'].mean():.0f}", "from PM2.5, US EPA scale")
+    kpi(c[1], "Average AQI", f"{df['aqi'].mean():.0f}", "24h avg PM2.5, US EPA scale")
     kpi(c[2], "Highest AQI", f"{df['aqi'].max():.0f}", f"{df.loc[df['aqi'].idxmax(), 'city']}")
     kpi(c[3], "Unhealthy hours", f"{100 * (df['aqi'] >= 151).mean():.1f}%", "AQI 151 or more")
     st.write("")
@@ -922,7 +922,7 @@ a Pydantic model, calendar features added, outliers analysed but kept.
 
 **Load.** `data/processed/cleaned_dataset.csv` (written with `index=False`, overwritten on each run) and a SQLite table.
 
-**AQI.** The API gives concentrations, not an index, so a numeric AQI is derived from PM2.5 using the US EPA breakpoints.
+**AQI.** The API gives concentrations, not an index, so a numeric AQI is derived from the past 24 hours' average PM2.5 using the US EPA breakpoints.
 It reflects PM2.5 only.
 
 **Limits.** Air-quality values are CAMS model estimates on a coarse grid, not ground-station readings.
